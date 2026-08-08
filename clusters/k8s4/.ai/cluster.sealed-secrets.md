@@ -27,8 +27,8 @@ kubectl apply -f foo.sealed.yaml   # controller unseals → real Secret
 
 | Decision | Value | Rationale |
 |---|---|---|
-| Helm chart | `sealed-secrets/sealed-secrets` | Upstream `bitnami-labs/sealed-secrets` (the maintainers' org). The bitnami-charts mirror exists but lags. |
-| Repo URL | `https://bitnami-labs.github.io/sealed-secrets` | Same as the chart's release artifacts. |
+| Helm chart | `sealed-secrets/sealed-secrets` | Upstream `bitnami/sealed-secrets` (moved from the bitnami-labs org in 2026). |
+| Repo URL | `https://bitnami.github.io/sealed-secrets` | Same as the chart's release artifacts. The old `bitnami-labs.github.io` host 404s — Pages URLs do not follow org moves. |
 | Chart version | `2.18.5` (pins controller app `0.36.6`) | The chart and the controller are versioned independently; chart 2.18.5 is the published release that ships controller 0.36.6. Bumping requires editing both `tools/cluster/sealed-secrets/chart-version.txt` and the per-cluster `.env`. **Note**: appVersion 0.36.6 is bare semver (no `v` prefix) — the docker.io/bitnami/sealed-secrets-controller registry stopped using v-prefixed tags around appVersion 0.25.0 / chart 2.14.2. |
 | Namespace | `sealed-secrets` (dedicated) | Restricted-PSA-labelled. Chart default is `kube-system`; we deviate because: (a) PSA labels on `kube-system` race with Talos's system-namespaces controller (same rationale as metallb's `metallb-system`), (b) a dedicated ns lets us reason about RBAC + future NetworkPolicy without touching `kube-system`. |
 | PSA enforcement | `restricted` | Controller is fully restricted-compliant (the chart's defaults already are — we pin them in helm-values to make a future chart-default flip observable). |

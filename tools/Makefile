@@ -1344,7 +1344,8 @@ test-cluster.local-path-provisioner:
 # ---------------------------------------------------------------------------
 # cluster.sealed-secrets
 # ---------------------------------------------------------------------------
-# Offline structural assertions for the bitnami-labs/sealed-secrets install.
+# Offline structural assertions for the bitnami/sealed-secrets install
+# (upstream moved from the bitnami-labs org to bitnami in 2026).
 # Verifies:
 #   - tools/cluster/sealed-secrets/{install,uninstall,smoke}.sh exist, are
 #     executable, have the bash shebang on line 1, and the TOOLS_DIR preamble
@@ -1354,7 +1355,7 @@ test-cluster.local-path-provisioner:
 #     allowPrivilegeEscalation false, capabilities.drop: [ALL]) on both pod
 #     and container level; metrics.serviceMonitor.enabled: false.
 #   - install.sh references helm upgrade --install sealed-secrets
-#     sealed-secrets/sealed-secrets, the bitnami-labs repo URL, --wait, the
+#     sealed-secrets/sealed-secrets, the bitnami repo URL, --wait, the
 #     namespace's restricted PSA enforcement, and the chart-version.txt drift
 #     warning.
 #   - smoke.sh references helm status sealed-secrets and the rollout status
@@ -1392,8 +1393,8 @@ test-cluster.sealed-secrets:
 		done ; \
 		grep -q "helm upgrade --install sealed-secrets sealed-secrets/sealed-secrets" "$$ASSETS/install.sh" \
 		  || { echo "    [FAIL] install.sh missing helm upgrade --install sealed-secrets sealed-secrets/sealed-secrets" >&2 ; exit 1 ; } ; \
-		grep -q "bitnami-labs.github.io/sealed-secrets" "$$ASSETS/install.sh" \
-		  || { echo "    [FAIL] install.sh missing helm repo URL https://bitnami-labs.github.io/sealed-secrets" >&2 ; exit 1 ; } ; \
+		grep -q "bitnami.github.io/sealed-secrets" "$$ASSETS/install.sh" \
+		  || { echo "    [FAIL] install.sh missing helm repo URL https://bitnami.github.io/sealed-secrets (project moved from bitnami-labs to the bitnami org; Pages URLs do not follow org moves)" >&2 ; exit 1 ; } ; \
 		grep -q -- "--wait" "$$ASSETS/install.sh" \
 		  || { echo "    [FAIL] install.sh helm upgrade missing --wait" >&2 ; exit 1 ; } ; \
 		grep -q "pod-security.kubernetes.io/enforce: restricted" "$$ASSETS/install.sh" \
@@ -1441,7 +1442,7 @@ test-cluster.sealed-secrets:
 		  || { echo "    [FAIL] uninstall.sh missing --ignore-not-found on the namespace delete" >&2 ; exit 1 ; } ; \
 		ver=$$(tr -d "[:space:]" < "$$ASSETS/chart-version.txt") ; \
 		echo "$$ver" | grep -qE "^[0-9]+\.[0-9]+\.[0-9]+$$" \
-		  || { echo "    [FAIL] chart-version.txt does not match ^[0-9]+\\.[0-9]+\\.[0-9]+\$$ (got: $$ver; note: NO v prefix — the bitnami-labs chart uses bare semver)" >&2 ; exit 1 ; } ; \
+		  || { echo "    [FAIL] chart-version.txt does not match ^[0-9]+\\.[0-9]+\\.[0-9]+\$$ (got: $$ver; note: NO v prefix — the bitnami sealed-secrets chart uses bare semver)" >&2 ; exit 1 ; } ; \
 		grep -qE "^SEALED_SECRETS_CHART_VERSION=[0-9]+\.[0-9]+\.[0-9]+" "$(TOOLS_DIR)/.env.example" \
 		  || { echo "    [FAIL] .env.example missing SEALED_SECRETS_CHART_VERSION=<bare semver>" >&2 ; exit 1 ; } ; \
 		for r in sealed-secrets-install sealed-secrets-smoke sealed-secrets-uninstall ; do \

@@ -39,7 +39,7 @@ EOF
 
 # Adopt any pre-existing cluster-scoped sealed-secrets resources into this
 # Helm release. Happens when a previous install used the upstream raw
-# manifest (kubectl apply -f https://github.com/bitnami-labs/sealed-secrets/
+# manifest (kubectl apply -f https://github.com/bitnami/sealed-secrets/
 # releases/download/.../controller.yaml) or any other non-Helm path: the
 # cluster-scoped resources (ClusterRole, ClusterRoleBinding, CRD) persist
 # regardless of what we do in our own namespace, and the next
@@ -67,10 +67,11 @@ adopt clusterrole         secrets-unsealer
 adopt clusterrolebinding  sealed-secrets-unsealer
 adopt customresourcedefinition sealedsecrets.bitnami.com
 
-# Upstream repo (bitnami-labs/sealed-secrets — the maintainers' org; the
-# bitnami-charts mirror exists but lags). --force-update keeps the index
-# current across re-runs.
-helm repo add sealed-secrets https://bitnami-labs.github.io/sealed-secrets --force-update >/dev/null
+# Upstream repo (bitnami/sealed-secrets — the project moved from the
+# bitnami-labs org to bitnami in 2026; GitHub Pages URLs do NOT follow org
+# moves, so the old bitnami-labs.github.io host 404s). --force-update keeps
+# the index current across re-runs and rewrites any stale cached repo entry.
+helm repo add sealed-secrets https://bitnami.github.io/sealed-secrets --force-update >/dev/null
 helm repo update sealed-secrets >/dev/null
 
 helm upgrade --install sealed-secrets sealed-secrets/sealed-secrets \

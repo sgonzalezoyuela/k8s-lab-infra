@@ -204,7 +204,7 @@ local-path-smoke: env-check
 local-path-uninstall:
     "$TOOLS_DIR/cluster/local-path-provisioner/uninstall.sh"
 
-# Phase 2: install bitnami-labs/sealed-secrets controller (commit-encrypted Secrets workflow); namespace under restricted PSA. Idempotent.
+# Phase 2: install bitnami/sealed-secrets controller (commit-encrypted Secrets workflow); namespace under restricted PSA. Idempotent.
 [no-cd]
 sealed-secrets-install: env-check
     "$TOOLS_DIR/cluster/sealed-secrets/install.sh"

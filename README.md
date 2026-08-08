@@ -70,7 +70,7 @@ just metrics-smoke
 just local-path-install  # rancher/local-path-provisioner; default StorageClass
 just local-path-smoke
 
-# sealed-secrets — bitnami-labs/sealed-secrets controller; turns Git into the
+# sealed-secrets — bitnami/sealed-secrets controller; turns Git into the
 # source of truth for Kubernetes Secrets by sealing them under an in-cluster
 # private key (commit the sealed YAML, the controller unseals on apply).
 # Independent of all other Phase-2 services and NOT part of `just cluster-up`.

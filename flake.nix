@@ -109,8 +109,11 @@
             echo " - TALOSCONFIG=$TALOSCONFIG"
             echo
             echo "Tip: run \`just env-check\`, \`just talos-image\`, \`tofu -chdir=infra plan\`."
+            # Route the MetalLB range via this cluster's control-plane IP
+            # (CP_IP comes from the cluster's .env, sourced above; fall back
+            # to a placeholder if the shell is entered without a .env).
             echo "*** Loadbalancer route reminder:"
-            echo -e "\e[1;32msudo ip route add $METALLB_RANGE via 10.4.0.1\e[0m"
+            echo -e "\e[1;32msudo ip route add $METALLB_RANGE via ''${CP_IP:-<CP_IP>}\e[0m"
 
             # Warn loudly if the pinned nixpkgs talosctl drifts from the
             # declared cluster TALOS_VERSION. talosctl --short prints

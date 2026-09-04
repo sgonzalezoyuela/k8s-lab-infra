@@ -21,16 +21,22 @@ machine:
           - network: 0.0.0.0/0
             gateway: ${NETWORK_GATEWAY}
   kubelet:
-    # Bind /var/local-path-provisioner from the host into the kubelet
+    # Bind /var/mnt/local-path-provisioner from the host into the kubelet
     # container at the same path so rancher/local-path-provisioner helper
     # pods (hostPath-backed) see real host filesystem state. rshared
     # propagation is the standard "this is a real host mount" idiom; it
     # lets any sub-mounts the provisioner might create later propagate
     # in both directions between host and kubelet container.
+    #
+    # Unlike the workers (see wk0.yaml.tpl), control-plane nodes have no
+    # dedicated storage disk / user volume: here the path is a plain
+    # directory on the OS disk. It exists only so the provisioner's single
+    # DEFAULT nodePathMap path stays valid on every node; in practice
+    # nothing lands here because control-planes are NoSchedule-tainted.
     extraMounts:
-      - destination: /var/local-path-provisioner
+      - destination: /var/mnt/local-path-provisioner
         type: bind
-        source: /var/local-path-provisioner
+        source: /var/mnt/local-path-provisioner
         options:
           - bind
           - rshared

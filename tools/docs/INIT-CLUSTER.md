@@ -805,13 +805,17 @@ cluster and a PVC with no explicit `storageClassName` lands there.
 
 - A working cluster (`just cluster-up` finished and `kubectl get nodes`
   is green) **whose Talos machine configs include the
-  `/var/local-path-provisioner` kubelet `extraMount`**. The mount lives
-  in the shared `tools/talos/patches/{cp,wk0}.yaml.tpl` templates, so
-  every newly bootstrapped cluster picks it up automatically. **Existing
-  clusters that were bootstrapped before the mount landed need a
-  rebuild** — `just talos-config`, re-snippet, re-apply machine
-  configs, and reboot the nodes — for the helper pods to find a real
-  host filesystem at `/var/local-path-provisioner`.
+  `/var/mnt/local-path-provisioner` kubelet `extraMount` and, on the
+  worker, the `local-path-provisioner` `UserVolumeConfig`** that backs
+  that path with the dedicated storage disk (`/dev/sdb`, attached by
+  `tools/infra`). Both live in the shared
+  `tools/talos/patches/{cp,wk0}.yaml.tpl` templates, so every newly
+  bootstrapped cluster picks them up automatically. **Existing clusters
+  bootstrapped before this landed must re-apply machine configs first**
+  — `just talos-config` then `talosctl apply-config` per node (a blank
+  storage disk provisions without a reboot) — *before* re-running
+  `just local-path-install`, or new PVs would reference a mountpoint
+  that does not exist yet.
 - `KUBECONFIG` exported (the cluster `nix develop` shell does this; if
   you bypassed it, run `just kubeconfig`).
 - `.env` contains `LOCAL_PATH_PROVISIONER_VERSION` (default `v0.0.31`,
@@ -831,7 +835,7 @@ manifest at `tools/cluster/local-path-provisioner/manifests/local-path-storage.y
    `pod-security.kubernetes.io/enforce: privileged` — helper pods use
    `hostPath`, which restricted/baseline PSA forbid), the controller
    `Deployment`, its RBAC, the `ConfigMap` with `nodePathMap` pointing
-   at `/var/local-path-provisioner`, and `StorageClass/local-path`
+   at `/var/mnt/local-path-provisioner`, and `StorageClass/local-path`
    annotated `storageclass.kubernetes.io/is-default-class: "true"`.
 2. Waits ≤2 min for `deployment/local-path-provisioner` to roll out.
 3. Sanity-checks that the `local-path` `StorageClass` actually carries
@@ -842,38 +846,60 @@ The recipe is idempotent: server-side apply reports `unchanged` for
 every resource on a re-run, and the host directory contents (existing
 PVs) are untouched.
 
-### Talos kubelet `extraMount` rationale
+### Talos user volume + kubelet `extraMount` rationale
 
-The kubelet on Talos runs in its own container. A `hostPath` volume on
-a Pod scheduled by the kubelet sees the kubelet container's filesystem
-view, **not** the host's. local-path-provisioner's helper Pods
-(short-lived workers that `mkdir`/`rmdir` the per-PV directories)
-therefore need their `hostPath` to be a *real* host mount, not the
-kubelet container's overlay layer.
+PV data lives on the workers' **dedicated storage disk**, not the OS
+disk. `tools/infra` attaches a second disk (`scsi1` → `/dev/sdb`) to
+every worker; `wk0.yaml.tpl` declares a `UserVolumeConfig` named
+`local-path-provisioner` that partitions it (xfs, `grow: true` — whole
+disk) and mounts it at `/var/mnt/local-path-provisioner`:
 
-The shared `tools/talos/patches/{cp,wk0}.yaml.tpl` solve that with one
-`machine.kubelet.extraMounts` entry:
+```yaml
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: local-path-provisioner
+provisioning:
+  diskSelector:
+    match: disk.transport == "virtio" && !system_disk
+  minSize: 100GB
+  grow: true
+filesystem:
+  type: xfs
+```
+
+Without this, PVs land on the OS disk's EPHEMERAL partition, where a
+growing PVC (the local-path provisioner does **not** enforce PVC
+capacity) eventually trips the kubelet's disk-pressure eviction
+threshold and taints the node out of scheduling.
+
+Separately, the kubelet on Talos runs in its own container. A
+`hostPath` volume on a Pod scheduled by the kubelet sees the kubelet
+container's filesystem view, **not** the host's.
+local-path-provisioner's helper Pods (short-lived workers that
+`mkdir`/`rmdir` the per-PV directories) therefore need their
+`hostPath` to be a *real* host mount, not the kubelet container's
+overlay layer. The shared `tools/talos/patches/{cp,wk0}.yaml.tpl`
+solve that with one `machine.kubelet.extraMounts` entry:
 
 ```yaml
 machine:
   kubelet:
     extraMounts:
-      - destination: /var/local-path-provisioner
+      - destination: /var/mnt/local-path-provisioner
         type: bind
-        source: /var/local-path-provisioner
+        source: /var/mnt/local-path-provisioner
         options:
           - bind
           - rshared
           - rw
 ```
 
-`/var/local-path-provisioner` lives under `/var` (the FHS-blessed home
-for variable runtime state, and a writable Talos partition) rather
-than the upstream `/opt` default. `rshared` is the standard "this is
-a real host mount" idiom — any sub-mounts the provisioner creates
-later propagate in both directions between host and kubelet container.
-Talos auto-creates the source directory on first kubelet start if
-missing.
+`rshared` is the standard "this is a real host mount" idiom — any
+sub-mounts the provisioner creates later propagate in both directions
+between host and kubelet container. On control-plane nodes (no storage
+disk, NoSchedule-tainted) the path is just an auto-created plain
+directory on the OS disk; it exists only so the provisioner's single
+DEFAULT `nodePathMap` path stays valid on every node.
 
 ### Verify
 
@@ -929,8 +955,8 @@ helper RBAC), the cluster-scoped `StorageClass/local-path`, and the
 `ClusterRole`/`ClusterRoleBinding`. Safe to re-run when nothing is
 installed.
 
-The host directories under `/var/local-path-provisioner/` on each node
-are **deliberately left intact** — pre-existing PV data would orphan
+The host directories under `/var/mnt/local-path-provisioner/` on each
+node are **deliberately left intact** — pre-existing PV data would orphan
 silently, and "the uninstall script just nuked production data" is a
 worse failure mode than a stale directory. If you want a clean slate
 on the host, that is one `talosctl -n <node> shell` + `rm -rf` away.

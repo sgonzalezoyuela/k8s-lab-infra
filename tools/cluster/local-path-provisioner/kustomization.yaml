@@ -7,8 +7,13 @@ kind: Kustomization
 #      because helper pods use hostPath (the controller itself is restricted-
 #      grade, but Talos's namespace-level PSA is what gates Pod admission).
 #   2. Replace ConfigMap/local-path-config's `config.json` so the provisioner
-#      backs PVs at /var/local-path-provisioner instead of /opt/...
-#      (matches the kubelet extraMount declared in tools/talos/patches/*).
+#      backs PVs at /var/mnt/local-path-provisioner instead of /opt/...
+#      That path is the Talos user volume on the workers' dedicated storage
+#      disk (UserVolumeConfig + kubelet extraMount declared in
+#      tools/talos/patches/wk0.yaml.tpl) — keeping PV data off the OS disk.
+#      Ordering on existing clusters: apply the Talos machine config FIRST,
+#      then (re-)install this overlay, or new PVs would reference a
+#      mountpoint that does not exist yet.
 #   3. Annotate StorageClass/local-path as the cluster's default class.
 namespace: local-path-storage
 
@@ -28,7 +33,9 @@ patches:
           pod-security.kubernetes.io/audit: privileged
           pod-security.kubernetes.io/warn: privileged
 
-  # Patch 2: point the provisioner at the Talos kubelet extraMount host path.
+  # Patch 2: point the provisioner at the Talos user-volume mountpoint
+  # (backed by the workers' dedicated storage disk; must match the
+  # UserVolumeConfig name + kubelet extraMount in tools/talos/patches/*).
   - target:
       kind: ConfigMap
       name: local-path-config
@@ -40,7 +47,7 @@ patches:
             "nodePathMap": [
               {
                 "node": "DEFAULT_PATH_FOR_NON_LISTED_NODES",
-                "paths": ["/var/local-path-provisioner"]
+                "paths": ["/var/mnt/local-path-provisioner"]
               }
             ]
           }

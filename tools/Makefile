@@ -1229,14 +1229,16 @@ test-cluster.metrics-server:
 #   - kustomization.yaml references the vendored manifest as a resource, sets
 #     namespace local-path-storage, and contains the three patches:
 #       (a) Namespace privileged-PSA label
-#       (b) ConfigMap path override to /var/local-path-provisioner
+#       (b) ConfigMap path override to /var/mnt/local-path-provisioner
+#           (the Talos user-volume mountpoint on the workers' storage disk)
 #       (c) StorageClass default-class annotation
 #   - install.sh references kubectl apply -k, local-path-storage namespace,
 #     rollout status, the is-default-class annotation assertion, and the
 #     version.txt drift warning.
 #   - tools/talos/patches/{cp,wk0}.yaml.tpl each contain a machine.kubelet
-#     extraMounts block with /var/local-path-provisioner, the bind type, and
-#     the rshared option.
+#     extraMounts block with /var/mnt/local-path-provisioner, the bind type,
+#     and the rshared option; wk0.yaml.tpl additionally declares the
+#     UserVolumeConfig that backs that path with the storage disk.
 #   - version.txt matches ^v[0-9]+\.[0-9]+\.[0-9]+$ (with v-prefix).
 #   - tools/.env.example declares LOCAL_PATH_PROVISIONER_VERSION=<v-prefixed semver>.
 #   - tools/Justfile has the three [no-cd] recipes:
@@ -1277,8 +1279,8 @@ test-cluster.local-path-provisioner:
 		  || { echo "    [FAIL] kustomization.yaml missing namespace: local-path-storage" >&2 ; exit 1 ; } ; \
 		grep -q "pod-security.kubernetes.io/enforce: privileged" "$$ASSETS/kustomization.yaml" \
 		  || { echo "    [FAIL] kustomization.yaml missing namespace privileged-PSA label patch (helper pods use hostPath)" >&2 ; exit 1 ; } ; \
-		grep -q "/var/local-path-provisioner" "$$ASSETS/kustomization.yaml" \
-		  || { echo "    [FAIL] kustomization.yaml missing ConfigMap path override to /var/local-path-provisioner" >&2 ; exit 1 ; } ; \
+		grep -q "/var/mnt/local-path-provisioner" "$$ASSETS/kustomization.yaml" \
+		  || { echo "    [FAIL] kustomization.yaml missing ConfigMap path override to /var/mnt/local-path-provisioner" >&2 ; exit 1 ; } ; \
 		grep -q "storageclass.kubernetes.io/is-default-class" "$$ASSETS/kustomization.yaml" \
 		  || { echo "    [FAIL] kustomization.yaml missing StorageClass default-class annotation patch" >&2 ; exit 1 ; } ; \
 		grep -q -- "kubectl apply -k" "$$ASSETS/install.sh" \
@@ -1307,8 +1309,8 @@ test-cluster.local-path-provisioner:
 		    || { echo "    [FAIL] $$TPL missing" >&2 ; exit 1 ; } ; \
 		  grep -q "extraMounts" "$$TPL" \
 		    || { echo "    [FAIL] $$TPL missing machine.kubelet.extraMounts block" >&2 ; exit 1 ; } ; \
-		  grep -q "/var/local-path-provisioner" "$$TPL" \
-		    || { echo "    [FAIL] $$TPL missing /var/local-path-provisioner mount path" >&2 ; exit 1 ; } ; \
+		  grep -q "/var/mnt/local-path-provisioner" "$$TPL" \
+		    || { echo "    [FAIL] $$TPL missing /var/mnt/local-path-provisioner mount path" >&2 ; exit 1 ; } ; \
 		  grep -q "rshared" "$$TPL" \
 		    || { echo "    [FAIL] $$TPL missing literal rshared mount option" >&2 ; exit 1 ; } ; \
 		  grep -qE "^[[:space:]]*-[[:space:]]+bind" "$$TPL" \
@@ -1316,6 +1318,10 @@ test-cluster.local-path-provisioner:
 		  grep -qE "type:[[:space:]]+bind" "$$TPL" \
 		    || { echo "    [FAIL] $$TPL missing type: bind in extraMounts entry" >&2 ; exit 1 ; } ; \
 		done ; \
+		grep -qE "kind:[[:space:]]+UserVolumeConfig" "$(TOOLS_DIR)/talos/patches/wk0.yaml.tpl" \
+		  || { echo "    [FAIL] wk0.yaml.tpl missing UserVolumeConfig doc backing /var/mnt/local-path-provisioner with the storage disk" >&2 ; exit 1 ; } ; \
+		grep -qE "name:[[:space:]]+local-path-provisioner" "$(TOOLS_DIR)/talos/patches/wk0.yaml.tpl" \
+		  || { echo "    [FAIL] wk0.yaml.tpl UserVolumeConfig must be named local-path-provisioner (mountpoint /var/mnt/local-path-provisioner)" >&2 ; exit 1 ; } ; \
 		ver=$$(tr -d "[:space:]" < "$$ASSETS/version.txt") ; \
 		echo "$$ver" | grep -qE "^v[0-9]+\.[0-9]+\.[0-9]+$$" \
 		  || { echo "    [FAIL] version.txt does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+\$$ (got: $$ver; note: v-prefix REQUIRED, rancher tags use it)" >&2 ; exit 1 ; } ; \

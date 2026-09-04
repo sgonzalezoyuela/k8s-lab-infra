@@ -13,8 +13,9 @@ ASSETS="$TOOLS_DIR/cluster/local-path-provisioner"
 # ConfigMap, helper RBAC, SA) and the cluster-scoped StorageClass local-path
 # (plus the cluster-scoped ClusterRole/ClusterRoleBinding).
 #
-# We deliberately do NOT remove the host directory /var/local-path-provisioner
-# on either node. Pre-existing PV data would orphan, and operator hygiene
+# We deliberately do NOT remove the host directory
+# /var/mnt/local-path-provisioner (the storage-disk user volume on workers)
+# on any node. Pre-existing PV data would orphan, and operator hygiene
 # says "don't silently nuke host state". A truly clean slate is a manual
 # `talosctl -n <node> shell` + `rm -rf` away.
 kubectl delete -k "$ASSETS" --ignore-not-found

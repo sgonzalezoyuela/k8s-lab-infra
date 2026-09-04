@@ -233,7 +233,7 @@ Talos patches, Helm values) is rendered from it.
 | `PANGOLIN_ENDPOINT` | Phase 2: full HTTPS URL of your Pangolin server (e.g. `https://app.pangolin.net`). `newt-install` validates the `http(s)://` prefix and fails fast otherwise. |
 | `NEWT_ID` | Phase 2: site identifier issued by Pangolin's "create site" UI. Ships as the literal `REPLACE-ME-FROM-PANGOLIN-UI` so `env-check` passes; `newt-install` refuses to apply that placeholder. |
 | `NEWT_SECRET` | Phase 2: site secret issued by Pangolin's "create site" UI. Same placeholder semantics as `NEWT_ID`. **Never commit** — `.env` is gitignored. |
-| `NEWT_IMAGE_TAG` | Phase 2: pinned `fosrl/newt` container image tag (e.g. `1.12.3`). **No `v` prefix** — fosrl/newt tags are bare semver. The bundled default lives at `tools/cluster/newt/image-tag.txt`; if `.env` differs, the install script warns and uses the `.env` value. |
+| `NEWT_IMAGE_TAG` | Phase 2: pinned `fosrl/newt` container image tag (e.g. `1.16.0`). **No `v` prefix** — fosrl/newt tags are bare semver. The bundled default lives at `tools/cluster/newt/image-tag.txt`; if `.env` differs, the install script warns and uses the `.env` value. |
 | `INGRESS_NGINX_CHART_VERSION` | Phase 2: pinned `kubernetes/ingress-nginx` Helm chart version (e.g. `4.15.1`). **No `v` prefix** (matches MetalLB, differs from cert-manager). The bundled default lives at `tools/cluster/ingress-nginx/chart-version.txt`; if `.env` differs, the install script warns and uses the `.env` value. |
 | `INGRESS_LB_IP` | Phase 2: LoadBalancer IP pinned to the ingress-nginx controller Service. **Must be inside `${METALLB_RANGE}`**; `ingress-install` fails fast otherwise. The recommended pattern is to reserve a stable IP near the bottom of the pool (e.g. `10.4.200.10`) and point your wildcard DNS at it. |
 | `INGRESS_DEFAULT_TLS_SECRET` | Phase 2: name of both the cert-manager `Certificate` and the resulting `Secret` in the `ingress-nginx` namespace. Default `ingress-default-tls`. Wired into the controller via `controller.extraArgs.default-ssl-certificate=ingress-nginx/$INGRESS_DEFAULT_TLS_SECRET` so unmatched-SNI clients still get a valid handshake against `*.${CLUSTER_DOMAIN}`. |
@@ -1021,7 +1021,8 @@ The recipe:
 5. Renders `deployment.yaml.tpl` via `envsubst` and server-side-applies a
    single-replica `Deployment/newt` with `strategy.type: Recreate`,
    `image: fosrl/newt:${NEWT_IMAGE_TAG}`, `envFrom: secretRef: newt-credentials`,
-   and a hardened `securityContext` (`runAsNonRoot`, `readOnlyRootFilesystem`,
+   `env: DISABLE_SSH=true` (see "Security model"), and a hardened
+   `securityContext` (`runAsNonRoot`, `readOnlyRootFilesystem`,
    `capabilities.drop: [ALL]`, seccomp `RuntimeDefault`).
 6. Waits ≤2 min for `kubectl rollout status deployment/newt`.
 
@@ -1076,6 +1077,12 @@ re-run on an empty cluster (`--ignore-not-found` on every step).
   Recreate` (not `RollingUpdate`) so during a roll the old pod is
   terminated *before* the new one starts. RollingUpdate would briefly run
   two pods racing for the WebSocket and produce flapping.
+- **No SSH auth daemon.** newt >= 1.13 starts an on-site SSH auth daemon
+  (Pangolin's SSH browser gateway) by default. It requires root, which this
+  pod never has; the template sets `DISABLE_SSH=true` so the pod is
+  explicitly a tunnel client only and does not log a misleading startup
+  WARN about failing to start the daemon. Enabling it would need root and
+  a different pod shape — it is not a knob on this recipe.
 
 ### Rotation
 
@@ -1092,6 +1099,50 @@ To rotate `NEWT_SECRET` (e.g. after suspected leak):
 A clean rotation with no downtime requires the operator to also rotate on
 Pangolin's side in lockstep; `just newt-uninstall && just newt-install` is
 the heaviest hammer if anything looks stuck.
+
+### Upgrading newt
+
+The image tag is pinned in **three places**; `.env` wins at install time
+and `install.sh` prints a `warn:` line when it differs from the bundled
+default:
+
+| Location | Tracked in git |
+|---|---|
+| `tools/cluster/newt/image-tag.txt` (bundled default) | yes |
+| `tools/.env.example` (`NEWT_IMAGE_TAG=`) | yes |
+| `clusters/<name>/.env` (`NEWT_IMAGE_TAG=`, per cluster) | no — hand-edit |
+
+1. **Check upstream.** Read the release notes and, for anything that
+   touches the pod contract, the source: the `Connecting to endpoint:`
+   log probe that `smoke.sh` greps for, the env var names
+   (`PANGOLIN_ENDPOINT`, `NEWT_ID`, `NEWT_SECRET`, `LOG_LEVEL`,
+   `DISABLE_SSH`), and any new root / writable-filesystem requirement
+   (the pod is non-root with a read-only root filesystem).
+2. **Bump the three pins.** Bare semver, no `v` prefix (`1.16.0`, not
+   `v1.16.0` or `1.16`).
+3. **Offline check:** `cd tools && nix develop --command make test-cluster.newt`.
+4. **Roll:** `just newt-install`, then `just newt-smoke`. Because the
+   Deployment uses `Recreate`, expect a brief tunnel outage: the old pod
+   stops, the node pulls the new image, and the new pod re-authenticates
+   with Pangolin before traffic flows again.
+5. **Verify the logs** (`kubectl -n newt logs deploy/newt`). Expect:
+   - `Newt version <tag>` — the tag you pinned,
+   - `Server version: <x.y.z>` — the Pangolin server answered,
+   - `Connecting to endpoint:` — the tunnel is being brought up.
+
+   You must **not** see `CLIENTS WILL NOT WORK`: newt >= 1.13 logs it when
+   the Pangolin server is < 1.13, and it means Pangolin clients bound to
+   this site will not function until the server is upgraded (or newt is
+   downgraded). The tunnel itself still comes up.
+
+   Benign: an `ERROR` line `Failed to save config: open
+   /.config/newt-client/config.json ...`. newt tries to persist its
+   credentials to disk on startup; the read-only root filesystem refuses,
+   by design, and nothing depends on that file.
+6. **Rollback** if smoke fails or the logs look wrong: set the previous tag
+   in `.env`, `just newt-install`, `just newt-smoke`. `install.sh` will
+   `warn:` about the drift versus `image-tag.txt` — expected while you are
+   rolled back; clear it by bumping (or reverting) the git-tracked pins.
 
 ---
 

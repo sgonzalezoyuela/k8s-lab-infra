@@ -31,8 +31,8 @@ cert-manager's `ClusterIssuer` template.
 |---|---|---|
 | Helm vs raw manifests | Raw manifests via `envsubst` + `kubectl apply --server-side` | No upstream chart; Secret + Deployment is too small to chart by hand. |
 | Image source | `fosrl/newt:${NEWT_IMAGE_TAG}` | Upstream's published Docker image. |
-| Default image tag | `1.12.3` (in `tools/cluster/newt/image-tag.txt`, also `tools/.env.example` and `clusters/k8s4/.env`) | Current upstream stable at the time of writing. |
-| `v` prefix on the tag | **No** (`1.12.3`, not `v1.12.3`) | fosrl/newt's container tags are bare semver. The structural test guards this so we don't drift toward cert-manager's `v` style. |
+| Default image tag | The current pin in `tools/cluster/newt/image-tag.txt` (mirrored in `tools/.env.example` and `clusters/k8s4/.env`) | Shipped as `1.12.3`; bumped to `1.16.0` by `cluster.newt-upgrade-1.16.0`, verified against Pangolin server 1.21.1. |
+| `v` prefix on the tag | **No** (`1.16.0`, not `v1.16.0`) | fosrl/newt's container tags are bare semver. The structural test guards this so we don't drift toward cert-manager's `v` style. |
 | Namespace | `newt` (created by `newt-install`) | One-purpose namespace; clean PSA boundary; matches the metallb / cert-manager precedent. |
 | PSA profile | `restricted` (enforce + audit + warn) | newt is fully userspace: `wireguard-go` (netstack mode) needs no `NET_ADMIN`, no host network, no `/dev/net/tun`. Restricted is the strictest profile and a perfect fit. |
 | Update strategy | `Recreate` (NOT `RollingUpdate`) | A Pangolin site only accepts ONE concurrent newt connection. RollingUpdate would briefly run two pods racing for the WebSocket → flapping. Recreate gives a clean stop-then-start. |
@@ -55,7 +55,7 @@ tools/cluster/newt/
   namespace.yaml              # static — kind: Namespace name: newt + restricted PSA labels
   secret.yaml.tpl             # envsubst template — kind: Secret name: newt-credentials, three stringData keys
   deployment.yaml.tpl         # envsubst template — kind: Deployment name: newt, Recreate, hardened securityContext
-  image-tag.txt               # bundled-default image tag (1.12.3, no v prefix)
+  image-tag.txt               # bundled-default image tag (current pin, bare semver, no v prefix)
 ```
 
 Edits:
@@ -113,7 +113,8 @@ We deliberately do **not**:
    denial. If this fails, the reason is structural and the operator should
    look at `kubectl describe pod` first.
 2. **Poll logs for `"Connecting to endpoint:"` for ≤30s.** This literal
-   line is emitted by newt 1.12.x at INFO level **only** after:
+   line is emitted by newt at INFO level (re-verified in the 1.16.0
+   source, `newt/connect.go`) **only** after:
      a. HTTPS auth to `PANGOLIN_ENDPOINT` succeeded
         (`NEWT_ID`/`NEWT_SECRET` accepted),
      b. the WebSocket upgrade completed,
@@ -160,8 +161,8 @@ remaining objects.
 | Risk | Mitigation |
 |---|---|
 | Operator forgets to replace `REPLACE-ME-FROM-PANGOLIN-UI` | `install.sh` fails fast with an actionable message before touching the cluster. |
-| `readOnlyRootFilesystem: true` breaks newt because it writes to `/` at runtime | Newt 1.12.x is verified to work with read-only root in netstack mode; the smoke test will catch a regression in a future image as a rollout failure or a missing log line. If a future tag needs `/tmp`, the fix is to add `volumes: [{ name: tmp, emptyDir: {} }]` + `volumeMounts: [{ name: tmp, mountPath: /tmp }]` to the Deployment template — readOnlyRootFilesystem stays. |
-| The literal `Connecting to endpoint:` log line changes in a future newt | Image tag is pinned to 1.12.3; bumps are deliberate. When bumping `NEWT_IMAGE_TAG`, the smoke test acts as a canary — if the line moved, smoke fails fast and the operator updates `smoke.sh` in lockstep. |
+| `readOnlyRootFilesystem: true` breaks newt because it writes to `/` at runtime | The pinned newt is verified to work with read-only root in netstack mode (it logs a benign `Failed to save config` ERROR when it cannot persist its credentials — by design); the smoke test will catch a regression in a future image as a rollout failure or a missing log line. If a future tag needs `/tmp`, the fix is to add `volumes: [{ name: tmp, emptyDir: {} }]` + `volumeMounts: [{ name: tmp, mountPath: /tmp }]` to the Deployment template — readOnlyRootFilesystem stays. |
+| The literal `Connecting to endpoint:` log line changes in a future newt | Image tag is pinned in `image-tag.txt`; bumps are deliberate. When bumping `NEWT_IMAGE_TAG`, the smoke test acts as a canary — if the line moved, smoke fails fast and the operator updates `smoke.sh` in lockstep. |
 | Operator drift between `.env` image tag and bundled default | `install.sh` prints a `warn:` line when they differ (same UX as metallb/cert-manager). |
 | Two pods race the same Pangolin site (e.g. `kubectl scale deploy/newt --replicas=2`) | `strategy.type: Recreate` covers the rolling-upgrade case. Manual scaling above 1 is operator error; smoke would notice it as flapping `Connecting to endpoint:` lines but does not actively prevent it. Documented in INIT-CLUSTER.md "Security model". |
 | `NEWT_SECRET` rotation needs a clean handover | Documented in INIT-CLUSTER.md "Rotation" subsection: edit `.env` → `just newt-install`. The server-side-apply Secret bumps `resourceVersion`; the Recreate strategy guarantees the old pod terminates before the new one authenticates. |
@@ -179,7 +180,7 @@ remaining objects.
   on the container so a future Prometheus install can scrape it, but we
   don't ship a `Service` or `ServiceMonitor`. Wiring Prometheus is its own
   Phase-2 feature.
-- **mTLS / mutual auth between newt and Pangolin.** newt 1.12.x uses
+- **mTLS / mutual auth between newt and Pangolin.** The pinned newt uses
   `NEWT_ID` + `NEWT_SECRET` over HTTPS; no client-cert mode. If upstream
   adds one, that's a future tag bump + template edit.
 - **Multiple newt instances per cluster.** Pangolin assumes one

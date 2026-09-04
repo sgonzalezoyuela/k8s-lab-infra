@@ -34,6 +34,12 @@ spec:
           env:
             - name: LOG_LEVEL
               value: INFO
+            # newt >= 1.13 starts an on-site SSH auth daemon by default. That
+            # daemon requires root, which this pod never has (runAsNonRoot,
+            # uid 65532). This pod is a tunnel client only, so disable it
+            # explicitly: documents the intent and silences the startup WARN.
+            - name: DISABLE_SSH
+              value: "true"
           ports:
             - name: metrics
               containerPort: 2112

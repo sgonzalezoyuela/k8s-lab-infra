@@ -859,7 +859,8 @@ test-cluster.metallb:
 #   - deployment.yaml.tpl is kind: Deployment named newt in ns newt with
 #     Recreate strategy, the pinned image template, envFrom secretRef
 #     newt-credentials, runAsNonRoot/readOnlyRootFilesystem, capabilities
-#     drop ALL, and containerPort 2112.
+#     drop ALL, containerPort 2112, and env DISABLE_SSH="true" (newt >=1.13
+#     would otherwise try to start a root-only SSH auth daemon).
 #   - smoke.sh references rollout status and the literal "Connecting to
 #     endpoint:" log line.
 #   - image-tag.txt matches ^[0-9]+\.[0-9]+\.[0-9]+$ (NO `v` prefix; matches
@@ -943,6 +944,8 @@ test-cluster.newt:
 		  || { echo "    [FAIL] deployment.yaml.tpl missing capabilities.drop: [ALL]" >&2 ; exit 1 ; } ; \
 		grep -q "containerPort: 2112" "$$ASSETS/deployment.yaml.tpl" \
 		  || { echo "    [FAIL] deployment.yaml.tpl missing containerPort: 2112 (newt metrics)" >&2 ; exit 1 ; } ; \
+		grep -A1 -E "name:[[:space:]]*DISABLE_SSH" "$$ASSETS/deployment.yaml.tpl" | grep -qE "value:[[:space:]]*\"true\"" \
+		  || { echo "    [FAIL] deployment.yaml.tpl missing env DISABLE_SSH=\"true\" (newt >=1.13 auth daemon must stay off; pod is non-root)" >&2 ; exit 1 ; } ; \
 		grep -q "rollout status deployment/newt" "$$ASSETS/smoke.sh" \
 		  || { echo "    [FAIL] smoke.sh missing rollout status deployment/newt" >&2 ; exit 1 ; } ; \
 		grep -q "Connecting to endpoint:" "$$ASSETS/smoke.sh" \

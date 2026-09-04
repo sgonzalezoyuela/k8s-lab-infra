@@ -3,9 +3,9 @@
     "projectName": "a3c-lab-4",
     "goal": "Automate Proxmox VM provisioning, Talos install, and K8s cluster configuration (MetalLB, cert-manager with own CA, Longhorn) for a small cluster (1 CP + 1 worker, expandable).",
     "createdAt": "2026-05-06T13:45:51.534Z",
-    "updatedAt": "2026-05-21T00:33:44.180Z",
-    "version": 50,
-    "tddMode": "recommended"
+    "updatedAt": "2026-09-04T18:04:05.294Z",
+    "version": 54,
+    "tddMode": "enabled"
   },
   "features": [
     {
@@ -289,11 +289,11 @@
         "talos.bootstrap-cluster",
         "bootstrap.split-tools-and-clusters"
       ],
-      "notes": "Pinned newt 1.12.3 (April 2026 release). No Helm chart. Plain manifests via envsubst + kubectl apply --server-side. Userspace WireGuard via wireguard-go netstack — restricted PSA, no privileges. Egress-only (HTTPS+WSS to Pangolin). Recreate strategy avoids overlapping WebSocket connections during rolls. Smoke greps for 'Connecting to endpoint:' which only logs after successful auth + WebSocket + wg/connect message from Pangolin. Credentials stored in .env (NEWT_ID/NEWT_SECRET); install.sh creates a Secret server-side. cluster-up stays Phase-1; newt is opt-in.",
+      "notes": "Originally pinned newt 1.12.3 (April 2026 release); pin superseded by cluster.newt-upgrade-1.16.0 (-> 1.16.0, + DISABLE_SSH=true), rollout tracked in ops.newt-rollout-1.16.0. No Helm chart. Plain manifests via envsubst + kubectl apply --server-side. Userspace WireGuard via wireguard-go netstack — restricted PSA, no privileges. Egress-only (HTTPS+WSS to Pangolin). Recreate strategy avoids overlapping WebSocket connections during rolls. Smoke greps for 'Connecting to endpoint:' which only logs after successful auth + WebSocket + wg/connect message from Pangolin. Credentials stored in .env (NEWT_ID/NEWT_SECRET); install.sh creates a Secret server-side. cluster-up stays Phase-1; newt is opt-in.",
       "version": 1,
       "companionFile": "cluster.newt-pangolin-client.md",
       "createdAt": "2026-05-07T16:05:50.797Z",
-      "updatedAt": "2026-05-07T16:17:24.094Z"
+      "updatedAt": "2026-09-04T17:43:19.861Z"
     },
     {
       "id": "cluster.ingress-nginx",
@@ -450,6 +450,57 @@
       "companionFile": "cluster.sealed-secrets.md",
       "createdAt": "2026-05-13T16:36:53.937Z",
       "updatedAt": "2026-05-20T17:28:49.888Z"
+    },
+    {
+      "id": "cluster.newt-upgrade-1.16.0",
+      "description": "Bump fosrl/newt 1.12.3 -> 1.16.0 in the shared tools/ assets: pins, DISABLE_SSH=true hardening, structural test, docs, companion refresh. Repo-side only; the k8s4 roll is ops.newt-rollout-1.16.0.",
+      "module": "cluster",
+      "priority": 17,
+      "status": "implemented",
+      "acceptance": [
+        "`tools/cluster/newt/image-tag.txt` contains exactly `1.16.0` — one line, bare semver, no `v`, no surrounding whitespace.",
+        "`tools/.env.example` sets `NEWT_IMAGE_TAG=1.16.0`; the preceding comment block (two-place bump rule, no `v` prefix) is preserved verbatim.",
+        "`tools/cluster/newt/deployment.yaml.tpl` adds the container env entry `- name: DISABLE_SSH` / `value: \"true\"` immediately after `LOG_LEVEL`, preceded by a comment stating that newt >= 1.13 starts an on-site SSH auth daemon by default, that it requires root, and that this pod is a tunnel client only. Every pre-existing line of the template is unchanged (replicas 1, `strategy.type: Recreate`, `envFrom` secretRef `newt-credentials`, `containerPort: 2112`, resources, `runAsNonRoot: true`, uid/gid 65532, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`, seccomp `RuntimeDefault`).",
+        "`tools/Makefile` target `test-cluster.newt` gains a grep assertion that `deployment.yaml.tpl` contains `name: DISABLE_SSH` followed on the next line by `value: \"true\"`, with a `[FAIL] ...` message in the surrounding style. TDD: the assertion fails against the unmodified template and passes after the template edit.",
+        "`tools/cluster/newt/smoke.sh`: the comment above the log probe no longer claims only \"newt 1.12.x\"; it states the line was re-verified in newt 1.16.0 source (`newt/connect.go`). The literal `Connecting to endpoint:` and all script logic are unchanged.",
+        "`tools/docs/INIT-CLUSTER.md`: (a) the `NEWT_IMAGE_TAG` configuration-table example reads `1.16.0`; (b) the newt security-model / template description mentions `DISABLE_SSH=true` and why; (c) a new `### Upgrading newt` subsection directly after `### Rotation` covers the three pin locations, `make test-cluster.newt`, `just newt-install` then `just newt-smoke`, the Recreate outage window, the expected log lines (`Newt version <tag>`, `Server version:`, `Connecting to endpoint:`), the must-not-see `CLIENTS WILL NOT WORK` line and its meaning (Pangolin server < 1.13 with newt >= 1.13), the benign `Failed to save config` ERROR, and rollback (previous tag in `.env` + `just newt-install`, drift warn expected).",
+        "`clusters/k8s4/.ai/cluster.newt-pangolin-client.md` no longer presents `1.12.3` as the current default: the 'Default image tag' and 'v prefix' rows, the `image-tag.txt` line in the files tree, and the '1.12.x' mentions in the smoke, risks and out-of-scope sections are reworded to the current pin, and a one-line note records the bump to 1.16.0 by `cluster.newt-upgrade-1.16.0`, verified against Pangolin server 1.21.1.",
+        "`cd tools && nix develop --command make test` passes (full structural suite, including `test-cluster.newt` and `bootstrap.config-scheme`), and `npm test` from `clusters/k8s4/` passes.",
+        "No `clusters/*/.env` file is modified or staged; `git diff --stat` for this feature touches only the files listed in the companion's 'Files touched' section."
+      ],
+      "dependsOn": [
+        "cluster.newt-pangolin-client"
+      ],
+      "notes": "Repo-side only. Verified against fosrl/newt 1.16.0 source (commit 0e415f0) and the Pangolin server version the k8s4 pod reports (1.21.1). Dockerfile unchanged since 1.12.3; env contract (PANGOLIN_ENDPOINT/NEWT_ID/NEWT_SECRET/LOG_LEVEL) unchanged; smoke literal unchanged. DISABLE_SSH=true makes the already-effective non-root state explicit (auth daemon requires root) and silences a startup WARN. Do NOT add an emptyDir: stateless by design; the 'Failed to save config' ERROR is pre-existing and benign. Live roll + gitignored .env edits belong to ops.newt-rollout-1.16.0.",
+      "version": 1,
+      "companionFile": "cluster.newt-upgrade-1.16.0.md",
+      "createdAt": "2026-09-04T17:39:46.888Z",
+      "updatedAt": "2026-09-04T18:04:05.294Z"
+    },
+    {
+      "id": "ops.newt-rollout-1.16.0",
+      "description": "Roll newt 1.16.0 out on k8s4: hand-edit the gitignored .env pins (k8s4 + k8s6), just newt-install (Recreate, brief outage), just newt-smoke, verify logs against Pangolin 1.21.1, clean stale Completed pods, record the outcome.",
+      "module": "ops",
+      "priority": 18,
+      "status": "failing",
+      "acceptance": [
+        "`clusters/k8s4/.env` and `clusters/k8s6/.env` both set `NEWT_IMAGE_TAG=1.16.0`; `git status --porcelain` lists no `.env` file (they are gitignored and stay that way).",
+        "From `clusters/k8s4` inside `nix develop`, `just newt-install` exits 0, prints no `warn: .env NEWT_IMAGE_TAG ... differs` line, and its `kubectl rollout status deployment/newt` completes within the script's 2-minute budget.",
+        "`kubectl -n newt get deploy newt -o jsonpath='{.spec.template.spec.containers[0].image}'` prints `fosrl/newt:1.16.0`, and the container env includes `DISABLE_SSH` with value `true`.",
+        "`just newt-smoke` exits 0.",
+        "The new pod's logs contain `Newt version 1.16.0`, `Server version: 1.21.1` (or higher), and `Connecting to endpoint: ingress.grex.com.ar`; they contain neither `CLIENTS WILL NOT WORK` nor `Did not start on site auth daemon`.",
+        "At least one Pangolin-published resource backed by k8s4 is reachable end-to-end from outside the lab network after the roll.",
+        "Ten minutes after the roll, `kubectl -n newt get pods` shows exactly one pod: `Running`, `RESTARTS` 0. The three stale `Completed` pods have been deleted (`kubectl -n newt delete pod --field-selector=status.phase==Succeeded`).",
+        "The companion gains an `## Outcome` section recording the roll timestamp, the observed outage (last log line of the old pod to `Connecting to endpoint:` of the new one), the resource used for the end-to-end check, and any log line not listed as expected or benign.",
+        "`npm test` from `clusters/k8s4/` still passes."
+      ],
+      "dependsOn": [
+        "cluster.newt-upgrade-1.16.0"
+      ],
+      "notes": "Live operation with a ~10-60 s tunnel outage (Recreate + first pull of the image on wk0). patagon_check runs npm test, which is offline and cannot observe the cluster: criteria 2-8 are operator-verified from the k8s4 nix shell. Schedule when the Pangolin-published k8s4 resources can tolerate ~1 min downtime. Rollback = NEWT_IMAGE_TAG=1.12.3 in .env + just newt-install (install.sh drift warn expected). Baseline captured 2026-09-04: image 1.12.3, pod newt-569dd68999-299l2, server 1.21.1.",
+      "version": 1,
+      "companionFile": "ops.newt-rollout-1.16.0.md",
+      "createdAt": "2026-09-04T17:40:36.331Z"
     }
   ]
 }

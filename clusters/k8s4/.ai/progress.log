@@ -47,3 +47,7 @@
 2026-05-20T17:28:10.421Z [DONE] <cluster.sealed-secrets> Completed feature cluster.sealed-secrets
 2026-05-20T17:28:49.889Z [UPDATE] <cluster.sealed-secrets> Updated feature cluster.sealed-secrets | fields=description
 2026-05-21T00:33:44.180Z [DONE] <cluster.local-path-provisioner> Completed feature cluster.local-path-provisioner
+2026-09-04T17:39:46.889Z [CREATE] <cluster.newt-upgrade-1.16.0> Created feature cluster.newt-upgrade-1.16.0
+2026-09-04T17:40:36.331Z [CREATE] <ops.newt-rollout-1.16.0> Created feature ops.newt-rollout-1.16.0
+2026-09-04T17:43:19.862Z [UPDATE] <cluster.newt-pangolin-client> Updated feature cluster.newt-pangolin-client | fields=notes
+2026-09-04T18:04:05.295Z [IMPLEMENTED] <cluster.newt-upgrade-1.16.0> Implemented feature cluster.newt-upgrade-1.16.0 (awaiting review)

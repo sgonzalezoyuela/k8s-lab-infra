@@ -16,8 +16,8 @@ NS="newt"
 kubectl -n "$NS" rollout status deployment/newt --timeout=60s
 
 # 2. Poll the pod logs for the literal "Connecting to endpoint:" string
-#    (newt 1.12.x logs this line at INFO level). The line is only emitted
-#    AFTER:
+#    (logged at INFO level; re-verified in newt 1.16.0 source,
+#    newt/connect.go). The line is only emitted AFTER:
 #      a. HTTPS auth to PANGOLIN_ENDPOINT succeeded (NEWT_ID/NEWT_SECRET
 #         accepted by Pangolin),
 #      b. the WebSocket upgrade completed,

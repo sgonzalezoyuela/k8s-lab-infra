@@ -1233,7 +1233,7 @@ just talos-upgrade "$WK0_IP" <installer-image>
 
 # After the last Talos hop: bump nixpkgs + talosVersion in flake.nix,
 # `nix flake update --flake .`, leave and re-enter `nix develop`.
-just k8s-upgrade-plan <version>         # dry run, changes nothing
+just k8s-upgrade-plan <version>         # dry run: plan + image pre-pull, no component changed
 just k8s-upgrade <version>
 
 # Afterwards: the *-smoke recipes only (not *-install).

@@ -129,7 +129,7 @@ talos-installer-image version="":
 talos-upgrade node image: env-check
     "$TOOLS_DIR/talos/scripts/talos-upgrade.sh" "{{node}}" "{{image}}"
 
-# Day 2 (live cluster): dry-run a Kubernetes upgrade (compatibility check + plan; changes nothing).
+# Day 2 (live cluster): dry-run a Kubernetes upgrade (compatibility check + plan; pre-pulls the new images, changes no component).
 [no-cd]
 k8s-upgrade-plan version: env-check
     "$TOOLS_DIR/talos/scripts/k8s-upgrade.sh" "{{version}}"

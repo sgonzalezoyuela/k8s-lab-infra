@@ -54,3 +54,6 @@
 2026-12-12T14:44:16.981Z [CREATE] <talos.inplace-upgrade-tooling> Created feature talos.inplace-upgrade-tooling
 2026-12-12T14:44:44.356Z [UPDATE] <talos.inplace-upgrade-tooling> Updated feature talos.inplace-upgrade-tooling | fields=companionFile
 2026-12-12T14:57:50.327Z [IMPLEMENTED] <talos.inplace-upgrade-tooling> Implemented feature talos.inplace-upgrade-tooling (awaiting review)
+2026-12-12T15:08:05.801Z [CREATE] <ops.k8s4-upgrade-talos-1.14-k8s-1.37> Created feature ops.k8s4-upgrade-talos-1.14-k8s-1.37
+2026-12-12T15:08:53.948Z [UPDATE] <ops.k8s4-upgrade-talos-1.14-k8s-1.37> Updated feature ops.k8s4-upgrade-talos-1.14-k8s-1.37 | fields=companionFile
+2026-12-12T15:30:24.175Z [IMPLEMENTED] <ops.k8s4-upgrade-talos-1.14-k8s-1.37> Implemented feature ops.k8s4-upgrade-talos-1.14-k8s-1.37 (awaiting review)

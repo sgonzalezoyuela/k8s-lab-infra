@@ -58,7 +58,7 @@ fi
 t() { talosctl --talosconfig "${TALOSCONFIG_PATH}" "$@"; }
 
 if [ "${mode}" != "--apply" ]; then
-  echo ">>> dry run: Kubernetes -> ${to} (nothing is changed)"
+  echo ">>> dry run: Kubernetes -> ${to} (no component is changed; the new images are pre-pulled onto the nodes)"
   t -n "${CP_IP}" upgrade-k8s --to "${to}" --dry-run
   echo ">>> dry run finished. Apply with: just k8s-upgrade ${to}"
   exit 0

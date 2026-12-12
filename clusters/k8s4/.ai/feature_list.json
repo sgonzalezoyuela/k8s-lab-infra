@@ -3,8 +3,8 @@
     "projectName": "a3c-lab-4",
     "goal": "Automate Proxmox VM provisioning, Talos install, and K8s cluster configuration (MetalLB, cert-manager with own CA, Longhorn) for a small cluster (1 CP + 1 worker, expandable).",
     "createdAt": "2026-05-06T13:45:51.534Z",
-    "updatedAt": "2026-12-12T14:57:50.326Z",
-    "version": 57,
+    "updatedAt": "2026-12-12T15:30:24.174Z",
+    "version": 60,
     "tddMode": "enabled"
   },
   "features": [
@@ -536,6 +536,36 @@
       "createdAt": "2026-12-12T14:44:16.977Z",
       "companionFile": "talos.inplace-upgrade-tooling.md",
       "updatedAt": "2026-12-12T14:57:50.326Z"
+    },
+    {
+      "id": "ops.k8s4-upgrade-talos-1.14-k8s-1.37",
+      "description": "Roll k8s4 in place from Talos v1.13.0 / Kubernetes v1.36.0 to Talos v1.14.7 / Kubernetes v1.37.4: Talos hop to v1.13.13, Talos hop to v1.14.7 on the repo schematic's metal installer, bump the cluster flake pins, then talosctl upgrade-k8s. Operator-run; no machine config is re-applied and OpenTofu is not used.",
+      "module": "ops",
+      "priority": 20,
+      "status": "implemented",
+      "acceptance": [
+        "Hop 1: `kubectl get nodes -o wide` shows `Talos (v1.13.13)` on both `cp` and `wk0` with Kubernetes still `v1.36.0`.",
+        "Hop 2: `talosctl version --short` reports server tag `v1.14.7` on 10.4.0.1 and 10.4.0.10, each upgraded with `factory.talos.dev/metal-installer/53513e54bb39202f35694412577a6bc53d484744d35a126e5d42ef34785c0d83:v1.14.7`, control plane first.",
+        "After hop 2, `talosctl get extensions` on both nodes lists the `schematic` row with id `53513e54…` plus `qemu-guest-agent`, `iscsi-tools` and `util-linux-tools`, and `talosctl -n 10.4.0.1 read /proc/cmdline` still contains `talos.platform=metal`.",
+        "After hop 2, `just cluster-health` passes and its etcd status line shows a single non-learner member with protocol 3.7.x and no errors.",
+        "`clusters/k8s4/flake.nix` pins nixpkgs `aa994752b26810444f71141fd14eb427c0748824`, `talosVersion = \"v1.14.7\"`, `kubernetesVersion = \"1.37.4\"` and `talosInstallerImage` equal to the hop-2 image; `clusters/k8s4/flake.lock` is updated to match; entering the shell shows talosctl 1.14.7 with no `warn:` line about `TALOS_VERSION`.",
+        "`clusters/k8s4/.env` no longer contains a `TALOS_VERSION=` line; `git status --porcelain` lists no `.env` file.",
+        "`just k8s-upgrade-plan 1.37.4` exits 0 and reports no resource that is removed in 1.37; then `just k8s-upgrade 1.37.4` exits 0, `kubectl get nodes` shows `v1.37.4` on both nodes and `kubectl version` reports server `v1.37.4`.",
+        "The live machine configs were not re-applied from `_out/`: both nodes still carry `machine.kubelet.extraArgs.rotate-server-certificates: \"true\"` and the kubelet extraMount `/var/local-path-provisioner`, and every PersistentVolume that was Bound before the roll is Bound after it.",
+        "After the Kubernetes upgrade, `just cluster-health` passes with no pods listed as not Running, and `just metallb-smoke`, `just cert-manager-smoke`, `just ingress-smoke`, `just metrics-smoke`, `just local-path-smoke`, `just sealed-secrets-smoke` and `just newt-smoke` each exit 0.",
+        "At least one Pangolin-published resource backed by k8s4 is reachable end-to-end from outside the lab network after the roll.",
+        "Neither `just infra-up`, `just talos-bootstrap`, `just kubeconfig`, `just cluster-up`, `just talos-config` nor any `*-install` recipe was run as part of this roll.",
+        "The companion's Outcome section records, per step, the timestamp, the observed outage and anything unexpected; an etcd snapshot from before hop 2 is stored off the operator workstation.",
+        "`npm test` from `clusters/k8s4/` passes after the flake bump."
+      ],
+      "dependsOn": [
+        "talos.inplace-upgrade-tooling"
+      ],
+      "notes": "Live operation on a 1 control plane + 1 worker cluster: every node reboot is an outage (API and LB range routed via CP_IP during the cp reboot; all workloads during the wk0 reboot). patagon_check runs npm test, which is offline and cannot observe the cluster: all criteria except the flake/lock contents and npm test are operator-verified from the k8s4 nix shell. Choices confirmed by the operator 2026-12-12: Talos v1.14.7 (matches talosctl in nixpkgs aa994752), Kubernetes v1.37.4, repo schematic on metal-installer. Hop 1 completed 2026-12-12 ~15:02-15:07 UTC. Hop 2 moves etcd 3.6 -> 3.7: rollback for the control plane is an etcd snapshot or a Proxmox VM snapshot, not talosctl rollback. Blocker for the flake bump: operator workstation root filesystem had 1.2G free on 2026-12-12; the new toolchain needs several GB.",
+      "version": 1,
+      "createdAt": "2026-12-12T15:08:05.799Z",
+      "companionFile": "ops.k8s4-upgrade-talos-1.14-k8s-1.37.md",
+      "updatedAt": "2026-12-12T15:30:24.174Z"
     }
   ]
 }

@@ -1,11 +1,11 @@
 {
   description = "Talos cluster k8s4";
 
-  # Pin nixpkgs at a revision known to ship talosctl 1.13.0. This is the same
-  # revision that the previous top-level flake used, so the cluster keeps the
-  # exact `talosctl` binary it was built with. Bump this rev (and TALOS_VERSION
-  # below) in lockstep when upgrading Talos.
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/ed67bc86e84e51d4a88e73c7fd36006dc876476f";
+  # Pin nixpkgs at a revision that ships the talosctl matching `talosVersion`
+  # below (this one: talosctl 1.14.7, kubectl 1.37.3). Bump the rev and the
+  # pins in lockstep when upgrading; see tools/docs/INIT-CLUSTER.md,
+  # "Upgrading Talos and Kubernetes in place".
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/aa994752b26810444f71141fd14eb427c0748824";
 
   # The shared monorepo library lives two levels up. Using `path:` keeps the
   # dependency local without copying lock state. If `tools/` is later split into
@@ -27,8 +27,14 @@
     devShells.${system}.default = monorepo.lib.${system}.mkClusterShell {
       inherit pkgs;
       clusterName = "k8s4";
-      talosVersion = "v1.13.0";
+      talosVersion = "v1.14.7";
       metalLBRange = "10.4.200.0/24";
+      kubernetesVersion = "1.37.4";
+      # Repo schematic (tools/talos/schematic.yaml) on the metal installer,
+      # as installed on the nodes. Keep the tag equal to talosVersion.
+      talosInstallerImage = "factory.talos.dev/metal-installer/53513e54bb39202f35694412577a6bc53d484744d35a126e5d42ef34785c0d83:v1.14.7";
+      # talosConfigContract stays at its default (v1.13.0): the cluster was
+      # created with the v1alpha1 machine-config layout and keeps it.
     };
   };
 }

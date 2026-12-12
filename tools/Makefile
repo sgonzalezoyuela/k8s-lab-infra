@@ -49,6 +49,7 @@ test: test-cluster.metrics-server
 test: test-cluster.local-path-provisioner
 test: test-cluster.sealed-secrets
 test: test-ops.cluster-shell-from-anywhere
+test: test-talos.inplace-upgrade-tooling
 
 # ---------------------------------------------------------------------------
 # ops.cluster-shell-from-anywhere
@@ -1479,3 +1480,199 @@ test-cluster.sealed-secrets:
 		  || { echo "    [FAIL] README.md does not reference just sealed-secrets-install" >&2 ; exit 1 ; } ; \
 	'
 	@echo "    [PASS] cluster.sealed-secrets"
+
+# ---------------------------------------------------------------------------
+# talos.inplace-upgrade-tooling
+# ---------------------------------------------------------------------------
+# Offline verification of the in-place Talos/Kubernetes upgrade support.
+# Nothing here contacts a cluster; talosctl is mocked where a script would.
+# Verifies:
+#   - the six new tools/talos/scripts/*.sh exist, are executable, and carry
+#     the bash shebang + TOOLS_DIR preamble.
+#   - gen-config.sh pins the config version contract (--talos-version,
+#     default v1.13.0), honours KUBERNETES_VERSION and TALOS_INSTALLER_IMAGE,
+#     and writes talosconfig endpoints before patching/validating.
+#   - a TALOS_VERSION already in the environment (the cluster flake's) wins
+#     over the one in .env; with none in the environment .env is still used.
+#   - the root flake exposes the optional pins and re-exports TALOS_VERSION
+#     after sourcing .env; k8s6's flake states the version it really runs.
+#   - installer-image.sh derives the Image Factory metal installer reference.
+#   - talos-upgrade.sh rejects bad arguments, minor skips and downgrades
+#     before any `talosctl upgrade` call; k8s-upgrade.sh defaults to dry-run.
+#   - the new Justfile recipes are [no-cd] and depend on nothing that
+#     re-renders configs or applies OpenTofu.
+#   - README.md and INIT-CLUSTER.md carry the in-place upgrade runbook.
+.PHONY: test-talos.inplace-upgrade-tooling
+test-talos.inplace-upgrade-tooling:
+	@echo "==> talos.inplace-upgrade-tooling"
+	@$(NIX_DEV) bash -c '\
+		set -eu ; \
+		export TOOLS_DIR="$(TOOLS_DIR)" ; \
+		S="$(TOOLS_DIR)/talos/scripts" ; \
+		for f in cluster-health.sh etcd-snapshot.sh installer-image.sh talos-upgrade.sh k8s-upgrade.sh config-diff.sh ; do \
+		  test -x "$$S/$$f" \
+		    || { echo "    [FAIL] $$S/$$f missing or not executable" >&2 ; exit 1 ; } ; \
+		  head -1 "$$S/$$f" | grep -q "^#!/usr/bin/env bash" \
+		    || { echo "    [FAIL] $$S/$$f missing bash shebang on line 1" >&2 ; exit 1 ; } ; \
+		  head -12 "$$S/$$f" | grep -qE "\\\$$\\{TOOLS_DIR:\\?" \
+		    || { echo "    [FAIL] $$S/$$f missing TOOLS_DIR preamble in first 12 lines" >&2 ; exit 1 ; } ; \
+		done ; \
+		grep -q -- "--talos-version" "$$S/gen-config.sh" \
+		  || { echo "    [FAIL] gen-config.sh does not pass --talos-version (config version contract); talosctl >= 1.14 then renders a layout the v1alpha1 patch templates conflict with" >&2 ; exit 1 ; } ; \
+		grep -q "TALOS_CONFIG_CONTRACT:-v1.13.0" "$$S/gen-config.sh" \
+		  || { echo "    [FAIL] gen-config.sh must default TALOS_CONFIG_CONTRACT to v1.13.0" >&2 ; exit 1 ; } ; \
+		ep_line=$$(grep -n "^talosctl --talosconfig _out/talosconfig config endpoint" "$$S/gen-config.sh" | head -1 | cut -d: -f1) ; \
+		patch_line=$$(grep -n "^talosctl machineconfig patch" "$$S/gen-config.sh" | head -1 | cut -d: -f1) ; \
+		[ -n "$$ep_line" ] && [ -n "$$patch_line" ] && [ "$$ep_line" -lt "$$patch_line" ] \
+		  || { echo "    [FAIL] gen-config.sh must set talosconfig endpoints before machineconfig patch/validate (a validation failure must not leave _out/talosconfig without endpoints)" >&2 ; exit 1 ; } ; \
+		for a in kubernetesVersion talosConfigContract talosInstallerImage ; do \
+		  grep -q "$$a ? \"\"" "$(REPO_ROOT)/flake.nix" \
+		    || { echo "    [FAIL] flake.nix mkClusterShell lacks optional argument: $$a ? \"\"" >&2 ; exit 1 ; } ; \
+		done ; \
+		for v in KUBERNETES_VERSION TALOS_CONFIG_CONTRACT TALOS_INSTALLER_IMAGE ; do \
+		  grep -q "export $$v=" "$(REPO_ROOT)/flake.nix" \
+		    || { echo "    [FAIL] flake.nix does not export $$v" >&2 ; exit 1 ; } ; \
+		done ; \
+		env_line=$$(grep -n "\. \./\.env" "$(REPO_ROOT)/flake.nix" | head -1 | cut -d: -f1) ; \
+		tv_count=$$(grep -c "export TALOS_VERSION=" "$(REPO_ROOT)/flake.nix") ; \
+		tv_line=$$(grep -n "export TALOS_VERSION=" "$(REPO_ROOT)/flake.nix" | tail -1 | cut -d: -f1) ; \
+		[ "$$tv_count" = "1" ] && [ "$$tv_line" -gt "$$env_line" ] \
+		  || { echo "    [FAIL] flake.nix must export TALOS_VERSION exactly once, AFTER sourcing .env (the flake pin wins)" >&2 ; exit 1 ; } ; \
+		grep -q "talosVersion = \"v1.13.8\"" "$(REPO_ROOT)/clusters/k8s6/flake.nix" \
+		  || { echo "    [FAIL] clusters/k8s6/flake.nix must declare talosVersion = \"v1.13.8\" (what its nixpkgs pin ships and its .env used to force)" >&2 ; exit 1 ; } ; \
+		for r in cluster-health etcd-snapshot talos-installer-image talos-upgrade k8s-upgrade-plan k8s-upgrade talos-config-diff ; do \
+		  line=$$(grep -E "^$${r}( [^:]*)?:" "$(TOOLS_DIR)/Justfile" || true) ; \
+		  test -n "$$line" \
+		    || { echo "    [FAIL] Justfile lacks recipe: $$r" >&2 ; exit 1 ; } ; \
+		  prev_line=$$(grep -B1 -E "^$${r}( [^:]*)?:" "$(TOOLS_DIR)/Justfile" | head -1) ; \
+		  echo "$$prev_line" | grep -qE "^\[no-cd\]" \
+		    || { echo "    [FAIL] Justfile recipe $$r missing [no-cd] attribute on the line above" >&2 ; exit 1 ; } ; \
+		  deps=$$(echo "$$line" | sed -E "s/^[^:]*:[[:space:]]*//") ; \
+		  if echo "$$deps" | grep -qE "(^|[[:space:]])(infra-up|infra-render|talos-image|talos-config|talos-apply|talos-bootstrap|kubeconfig|cluster-up)([[:space:]]|$$)" ; then \
+		    echo "    [FAIL] Justfile recipe $$r depends on a provisioning recipe ($$deps); live-cluster recipes must never re-render configs or apply OpenTofu" >&2 ; exit 1 ; \
+		  fi ; \
+		done ; \
+		tmp=$$(mktemp -d) ; \
+		trap "rm -rf $$tmp" EXIT ; \
+		mkdir -p "$$tmp/tools/infra" "$$tmp/infra" "$$tmp/bin" ; \
+		cp -r "$(TOOLS_DIR)/talos" "$$tmp/tools/" ; \
+		cp "$(TOOLS_DIR)/infra/cluster.tfvars.tpl" "$$tmp/tools/infra/" ; \
+		cp "$(TOOLS_DIR)/.env.example" "$$tmp/tools/.env.example" ; \
+		cp "$(TOOLS_DIR)/Justfile"     "$$tmp/Justfile" ; \
+		cp "$(TOOLS_DIR)/.env.example" "$$tmp/.env" ; \
+		sed -i "s|^PROXMOX_API_TOKEN_SECRET=.*|PROXMOX_API_TOKEN_SECRET=fake|" "$$tmp/.env" ; \
+		sed -i "s|^NEWT_ID=.*|NEWT_ID=fake-id|"                               "$$tmp/.env" ; \
+		sed -i "s|^NEWT_SECRET=.*|NEWT_SECRET=fake-secret|"                   "$$tmp/.env" ; \
+		echo "TALOS_VERSION=v1.13.0" >> "$$tmp/.env" ; \
+		FS="$$tmp/tools/talos/scripts" ; \
+		img="factory.talos.dev/metal-installer/deadbeefcafe:v1.13.0" ; \
+		( cd "$$tmp" && TOOLS_DIR="$$tmp/tools" KUBERNETES_VERSION=1.35.2 TALOS_INSTALLER_IMAGE="$$img" just talos-config >"$$tmp/gen.log" 2>&1 ) \
+		  || { echo "    [FAIL] just talos-config failed with KUBERNETES_VERSION + TALOS_INSTALLER_IMAGE pinned" >&2 ; tail -20 "$$tmp/gen.log" >&2 ; exit 1 ; } ; \
+		for n in cp wk0 ; do \
+		  grep -q "image: ghcr.io/siderolabs/kubelet:v1.35.2" "$$tmp/_out/$$n.yaml" \
+		    || { echo "    [FAIL] _out/$$n.yaml kubelet image does not follow KUBERNETES_VERSION=1.35.2" >&2 ; exit 1 ; } ; \
+		  grep -q "image: $$img" "$$tmp/_out/$$n.yaml" \
+		    || { echo "    [FAIL] _out/$$n.yaml install image does not follow TALOS_INSTALLER_IMAGE" >&2 ; exit 1 ; } ; \
+		done ; \
+		grep -q "image: registry.k8s.io/kube-apiserver:v1.35.2" "$$tmp/_out/cp.yaml" \
+		  || { echo "    [FAIL] _out/cp.yaml kube-apiserver image does not follow KUBERNETES_VERSION=1.35.2" >&2 ; exit 1 ; } ; \
+		if grep -q "^kind: UnattendedInstallConfig" "$$tmp/_out/controlplane.yaml" ; then \
+		  echo "    [FAIL] base config contains UnattendedInstallConfig; the version contract is not pinning the v1alpha1 layout" >&2 ; exit 1 ; \
+		fi ; \
+		grep -q "10.4.0.1" "$$tmp/_out/talosconfig" \
+		  || { echo "    [FAIL] talosconfig lost its endpoint after the reordering" >&2 ; exit 1 ; } ; \
+		echo "deadbeefcafef00d1234" > "$$tmp/_out/talos-schematic-id" ; \
+		sed -i "s|^TALOS_VERSION=.*|TALOS_VERSION=v9.9.9|" "$$tmp/.env" ; \
+		( cd "$$tmp" && TOOLS_DIR="$$tmp/tools" TALOS_VERSION=v1.13.0 "$$FS/render-tfvars.sh" >/dev/null 2>&1 ) \
+		  || { echo "    [FAIL] render-tfvars.sh failed in the precedence fixture" >&2 ; exit 1 ; } ; \
+		grep -q "talos-v1.13.0-deadbeef-nocloud.iso" "$$tmp/infra/cluster.tfvars" \
+		  || { echo "    [FAIL] TALOS_VERSION from the environment (cluster flake) must win over .env; cluster.tfvars does not reference talos-v1.13.0-" >&2 ; exit 1 ; } ; \
+		if grep -q "v9.9.9" "$$tmp/infra/cluster.tfvars" ; then \
+		  echo "    [FAIL] .env TALOS_VERSION overrode the environment value in render-tfvars.sh" >&2 ; exit 1 ; \
+		fi ; \
+		( cd "$$tmp" && env -u TALOS_VERSION TOOLS_DIR="$$tmp/tools" "$$FS/render-tfvars.sh" >/dev/null 2>&1 ) \
+		  || { echo "    [FAIL] render-tfvars.sh failed with TALOS_VERSION only in .env" >&2 ; exit 1 ; } ; \
+		grep -q "talos-v9.9.9-deadbeef-nocloud.iso" "$$tmp/infra/cluster.tfvars" \
+		  || { echo "    [FAIL] with no TALOS_VERSION in the environment the .env value must still be used" >&2 ; exit 1 ; } ; \
+		for s in build-image.sh render-tfvars.sh gen-config.sh ; do \
+		  grep -q "pinned_talos_version" "$$S/$$s" \
+		    || { echo "    [FAIL] $$s does not preserve an environment TALOS_VERSION across sourcing .env" >&2 ; exit 1 ; } ; \
+		done ; \
+		out=$$( cd "$$tmp" && TOOLS_DIR="$$tmp/tools" "$$FS/installer-image.sh" v1.14.7 ) ; \
+		[ "$$out" = "factory.talos.dev/metal-installer/deadbeefcafef00d1234:v1.14.7" ] \
+		  || { echo "    [FAIL] installer-image.sh v1.14.7 printed: $$out" >&2 ; exit 1 ; } ; \
+		mv "$$tmp/_out/talos-schematic-id" "$$tmp/_out/talos-schematic-id.bak" ; \
+		if ( cd "$$tmp" && TOOLS_DIR="$$tmp/tools" "$$FS/installer-image.sh" v1.14.7 >/dev/null 2>"$$tmp/err" ) ; then \
+		  echo "    [FAIL] installer-image.sh should fail without _out/talos-schematic-id" >&2 ; exit 1 ; \
+		fi ; \
+		grep -q "talos-schematic-id" "$$tmp/err" \
+		  || { echo "    [FAIL] installer-image.sh error does not name the missing schematic id file" >&2 ; exit 1 ; } ; \
+		printf "%s\n" \
+		  "#!/usr/bin/env bash" \
+		  "echo \"\$$*\" >> \"$$tmp/talosctl.calls\"" \
+		  "case \" \$$* \" in" \
+		  "  *\" version \"*) echo \"Server:\" ; echo \"    NODE:        10.4.0.1\" ; echo \"    Tag:         v1.13.0\" ;;" \
+		  "  *\" etcd snapshot \"*) echo data > \"\$${@: -1}\" ;;" \
+		  "  *\" upgrade-k8s \"*) echo \"mock upgrade-k8s\" ;;" \
+		  "  *) echo \"mock talosctl: unexpected call: \$$*\" >&2 ; exit 97 ;;" \
+		  "esac" \
+		  > "$$tmp/bin/talosctl" ; \
+		chmod +x "$$tmp/bin/talosctl" ; \
+		run_upgrade() { ( cd "$$tmp" && PATH="$$tmp/bin:$$PATH" CP_IP=10.4.0.1 WK0_IP=10.4.0.10 KUBECONFIG="$$tmp/_out/kubeconfig" TOOLS_DIR="$$tmp/tools" ASSUME_YES=1 "$$FS/talos-upgrade.sh" "$$@" >"$$tmp/up.out" 2>&1 ) ; } ; \
+		base="factory.talos.dev/metal-installer/deadbeefcafe" ; \
+		if run_upgrade ; then echo "    [FAIL] talos-upgrade.sh without arguments should fail" >&2 ; exit 1 ; fi ; \
+		grep -qi "usage" "$$tmp/up.out" \
+		  || { echo "    [FAIL] talos-upgrade.sh without arguments printed no usage" >&2 ; cat "$$tmp/up.out" >&2 ; exit 1 ; } ; \
+		if run_upgrade 10.9.9.9 "$$base:v1.13.13" ; then echo "    [FAIL] talos-upgrade.sh accepted a node that is neither CP_IP nor WK0_IP" >&2 ; exit 1 ; fi ; \
+		grep -q "CP_IP" "$$tmp/up.out" \
+		  || { echo "    [FAIL] talos-upgrade.sh unknown-node error is unclear" >&2 ; cat "$$tmp/up.out" >&2 ; exit 1 ; } ; \
+		if run_upgrade 10.4.0.1 "$$base" ; then echo "    [FAIL] talos-upgrade.sh accepted an image without a :vX.Y.Z tag" >&2 ; exit 1 ; fi ; \
+		grep -qi "tag" "$$tmp/up.out" \
+		  || { echo "    [FAIL] talos-upgrade.sh untagged-image error is unclear" >&2 ; cat "$$tmp/up.out" >&2 ; exit 1 ; } ; \
+		test ! -e "$$tmp/talosctl.calls" \
+		  || { echo "    [FAIL] talos-upgrade.sh called talosctl before validating its arguments" >&2 ; cat "$$tmp/talosctl.calls" >&2 ; exit 1 ; } ; \
+		if run_upgrade 10.4.0.1 "$$base:v1.15.0" ; then echo "    [FAIL] talos-upgrade.sh allowed v1.13.0 -> v1.15.0 (minor skip)" >&2 ; exit 1 ; fi ; \
+		grep -qi "minor" "$$tmp/up.out" \
+		  || { echo "    [FAIL] talos-upgrade.sh minor-skip refusal is unclear" >&2 ; cat "$$tmp/up.out" >&2 ; exit 1 ; } ; \
+		if run_upgrade 10.4.0.1 "$$base:v1.12.9" ; then echo "    [FAIL] talos-upgrade.sh allowed a downgrade v1.13.0 -> v1.12.9" >&2 ; exit 1 ; fi ; \
+		grep -qi "downgrade" "$$tmp/up.out" \
+		  || { echo "    [FAIL] talos-upgrade.sh downgrade refusal is unclear" >&2 ; cat "$$tmp/up.out" >&2 ; exit 1 ; } ; \
+		if grep -q " upgrade " "$$tmp/talosctl.calls" ; then \
+		  echo "    [FAIL] talos-upgrade.sh reached talosctl upgrade despite a guard refusal" >&2 ; cat "$$tmp/talosctl.calls" >&2 ; exit 1 ; \
+		fi ; \
+		if ( cd "$$tmp" && PATH="$$tmp/bin:$$PATH" CP_IP=10.4.0.1 TOOLS_DIR="$$tmp/tools" "$$FS/k8s-upgrade.sh" banana >/dev/null 2>&1 ) ; then \
+		  echo "    [FAIL] k8s-upgrade.sh accepted a non-semver version" >&2 ; exit 1 ; \
+		fi ; \
+		( cd "$$tmp" && PATH="$$tmp/bin:$$PATH" CP_IP=10.4.0.1 TOOLS_DIR="$$tmp/tools" "$$FS/k8s-upgrade.sh" v1.37.4 >"$$tmp/k8s.out" 2>&1 ) \
+		  || { echo "    [FAIL] k8s-upgrade.sh plan run failed against the mock" >&2 ; cat "$$tmp/k8s.out" >&2 ; exit 1 ; } ; \
+		grep -q "upgrade-k8s --to 1.37.4 --dry-run" "$$tmp/talosctl.calls" \
+		  || { echo "    [FAIL] k8s-upgrade.sh without --apply must run upgrade-k8s --to <version> --dry-run" >&2 ; cat "$$tmp/talosctl.calls" >&2 ; exit 1 ; } ; \
+		grep -q -- "--apply" "$$S/k8s-upgrade.sh" \
+		  || { echo "    [FAIL] k8s-upgrade.sh has no --apply mode" >&2 ; exit 1 ; } ; \
+		run_snapshot() { ( cd "$$tmp" && PATH="$$tmp/bin:$$PATH" CP_IP=10.4.0.1 CLUSTER_NAME=k8s4 TOOLS_DIR="$$tmp/tools" "$$FS/etcd-snapshot.sh" "$$@" >"$$tmp/snap.out" 2>&1 ) ; } ; \
+		run_snapshot && run_snapshot \
+		  || { echo "    [FAIL] two back-to-back etcd-snapshot.sh runs must both succeed (default names must not collide within the same second)" >&2 ; cat "$$tmp/snap.out" >&2 ; exit 1 ; } ; \
+		[ "$$(ls "$$tmp/_out/etcd-snapshots" | wc -l)" = "2" ] \
+		  || { echo "    [FAIL] expected two distinct snapshot files under _out/etcd-snapshots" >&2 ; exit 1 ; } ; \
+		snap=$$(ls "$$tmp/_out/etcd-snapshots/"* | head -1) ; \
+		[ "$$(stat -c %a "$$snap")" = "600" ] \
+		  || { echo "    [FAIL] etcd snapshot must be written mode 600 (it contains every Secret)" >&2 ; exit 1 ; } ; \
+		if run_snapshot "$$snap" ; then \
+		  echo "    [FAIL] etcd-snapshot.sh overwrote an existing snapshot given as an explicit path" >&2 ; exit 1 ; \
+		fi ; \
+		grep -q "just talos-upgrade" "$(REPO_ROOT)/README.md" && grep -q "just k8s-upgrade" "$(REPO_ROOT)/README.md" \
+		  || { echo "    [FAIL] README.md does not reference just talos-upgrade and just k8s-upgrade" >&2 ; exit 1 ; } ; \
+		if grep -q "re-upload, then" "$(REPO_ROOT)/README.md" ; then \
+		  echo "    [FAIL] README.md still carries the rebuild-style Bumping Talos steps (re-upload, then just infra-up)" >&2 ; exit 1 ; \
+		fi ; \
+		grep -q "^## Upgrading Talos and Kubernetes in place" "$(TOOLS_DIR)/docs/INIT-CLUSTER.md" \
+		  || { echo "    [FAIL] INIT-CLUSTER.md missing section: ## Upgrading Talos and Kubernetes in place" >&2 ; exit 1 ; } ; \
+		for w in "just talos-upgrade" "just k8s-upgrade-plan" "just etcd-snapshot" "just talos-installer-image" "just talos-config-diff" "metal-installer" "talosctl rollback" "TALOS_CONFIG_CONTRACT" "kubernetesVersion" ; do \
+		  grep -q -- "$$w" "$(TOOLS_DIR)/docs/INIT-CLUSTER.md" \
+		    || { echo "    [FAIL] INIT-CLUSTER.md upgrade runbook does not mention: $$w" >&2 ; exit 1 ; } ; \
+		done ; \
+		if grep -qE "^\| \`TALOS_VERSION\` \| Image version" "$(TOOLS_DIR)/docs/INIT-CLUSTER.md" ; then \
+		  echo "    [FAIL] INIT-CLUSTER.md configuration table still presents TALOS_VERSION as a .env value" >&2 ; exit 1 ; \
+		fi ; \
+	'
+	@echo "    [PASS] talos.inplace-upgrade-tooling"

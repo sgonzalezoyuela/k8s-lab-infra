@@ -51,3 +51,6 @@
 2026-09-04T17:40:36.331Z [CREATE] <ops.newt-rollout-1.16.0> Created feature ops.newt-rollout-1.16.0
 2026-09-04T17:43:19.862Z [UPDATE] <cluster.newt-pangolin-client> Updated feature cluster.newt-pangolin-client | fields=notes
 2026-09-04T18:04:05.295Z [IMPLEMENTED] <cluster.newt-upgrade-1.16.0> Implemented feature cluster.newt-upgrade-1.16.0 (awaiting review)
+2026-12-12T14:44:16.981Z [CREATE] <talos.inplace-upgrade-tooling> Created feature talos.inplace-upgrade-tooling
+2026-12-12T14:44:44.356Z [UPDATE] <talos.inplace-upgrade-tooling> Updated feature talos.inplace-upgrade-tooling | fields=companionFile
+2026-12-12T14:57:50.327Z [IMPLEMENTED] <talos.inplace-upgrade-tooling> Implemented feature talos.inplace-upgrade-tooling (awaiting review)

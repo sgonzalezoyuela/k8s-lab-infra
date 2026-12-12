@@ -55,13 +55,20 @@
         clusterName,
         talosVersion,
         metalLBRange ? "10.4.200.0/24",
+        # Optional version pins (see tools/docs/INIT-CLUSTER.md, "Upgrading
+        # Talos and Kubernetes in place"). Empty = not exported:
+        #   kubernetesVersion   -> KUBERNETES_VERSION    (talosctl default)
+        #   talosConfigContract -> TALOS_CONFIG_CONTRACT (gen-config.sh default)
+        #   talosInstallerImage -> TALOS_INSTALLER_IMAGE (talosctl default)
+        kubernetesVersion ? "",
+        talosConfigContract ? "",
+        talosInstallerImage ? "",
       }:
         pkgs.mkShell {
           packages = sharedPackages pkgs;
           shellHook = ''
             # Cluster identity exported here so scripts/Just/Make all see it.
             export CLUSTER_NAME="${clusterName}"
-            export TALOS_VERSION="${talosVersion}"
             export METALLB_RANGE="${metalLBRange}"
 
             # Locate the shared tools/ library, which lives at <repo>/tools/
@@ -85,6 +92,21 @@
               set -a; . ./.env; set +a
             fi
 
+            # Version pins are owned by this flake (tracked in git), not by
+            # the gitignored .env. They are exported AFTER sourcing .env so a
+            # stale copy there cannot override them.
+            if [ -n "''${TALOS_VERSION:-}" ] && [ "$TALOS_VERSION" != "${talosVersion}" ]; then
+              echo "warn: .env sets TALOS_VERSION=$TALOS_VERSION but the cluster flake pins ${talosVersion}; the flake wins. Remove TALOS_VERSION from .env." >&2
+            fi
+            export TALOS_VERSION="${talosVersion}"
+            pin_kubernetes_version="${kubernetesVersion}"
+            pin_config_contract="${talosConfigContract}"
+            pin_installer_image="${talosInstallerImage}"
+            if [ -n "$pin_kubernetes_version" ]; then export KUBERNETES_VERSION="$pin_kubernetes_version"; fi
+            if [ -n "$pin_config_contract" ]; then export TALOS_CONFIG_CONTRACT="$pin_config_contract"; fi
+            if [ -n "$pin_installer_image" ]; then export TALOS_INSTALLER_IMAGE="$pin_installer_image"; fi
+            unset pin_kubernetes_version pin_config_contract pin_installer_image
+
             # A3C_HOME stays for backwards compatibility with the legacy
             # bootstrap.nix-flake-tools test (criterion: env var set).
             export A3C_HOME="$PWD"
@@ -104,6 +126,7 @@
             echo
             echo " - CLUSTER_NAME=$CLUSTER_NAME"
             echo " - TALOS_VERSION=$TALOS_VERSION"
+            echo " - KUBERNETES_VERSION=''${KUBERNETES_VERSION:-<talosctl default>}"
             echo " - TOOLS_DIR=$TOOLS_DIR"
             echo " - KUBECONFIG=$KUBECONFIG"
             echo " - TALOSCONFIG=$TALOSCONFIG"

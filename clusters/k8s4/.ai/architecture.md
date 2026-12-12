@@ -134,7 +134,8 @@ Phase 2 will add: `metallb-up`, `cert-manager-up`, `longhorn-up`, `smoke-test`.
 - Remote tfstate backend. State stays local under `infra/`.
 - High availability. Single CP, single worker; the design accommodates more
   workers via additional `.env` entries later.
-- Cluster upgrades. A future feature will model Talos/k8s upgrade flow.
+- Cluster upgrades were out of scope in Phase 1; the in-place Talos/Kubernetes
+  upgrade flow is modelled by `talos.inplace-upgrade-tooling`.
 
 ## Patagon-driven workflow
 

@@ -27,6 +27,11 @@
       clusterName = "__CLUSTER_NAME__";
       talosVersion = "v1.13.0";
       metalLBRange = "10.4.200.0/24";
+      # Optional pins; see tools/docs/INIT-CLUSTER.md, "Upgrading Talos and
+      # Kubernetes in place".
+      # kubernetesVersion = "1.36.0";
+      # talosConfigContract = "v1.13.0";
+      # talosInstallerImage = "factory.talos.dev/metal-installer/<schematic-id>:v1.13.0";
     };
   };
 }

@@ -3,8 +3,8 @@
     "projectName": "a3c-lab-4",
     "goal": "Automate Proxmox VM provisioning, Talos install, and K8s cluster configuration (MetalLB, cert-manager with own CA, Longhorn) for a small cluster (1 CP + 1 worker, expandable).",
     "createdAt": "2026-05-06T13:45:51.534Z",
-    "updatedAt": "2026-09-04T18:04:05.294Z",
-    "version": 54,
+    "updatedAt": "2026-12-12T14:57:50.326Z",
+    "version": 57,
     "tddMode": "enabled"
   },
   "features": [
@@ -501,6 +501,41 @@
       "version": 1,
       "companionFile": "ops.newt-rollout-1.16.0.md",
       "createdAt": "2026-09-04T17:40:36.331Z"
+    },
+    {
+      "id": "talos.inplace-upgrade-tooling",
+      "description": "Shared tools/ support for upgrading Talos and Kubernetes in place on a live cluster: version pins owned by the cluster flake, gen-config.sh that still renders under talosctl >= 1.14, guarded just recipes (health gate, etcd snapshot, node upgrade, Kubernetes upgrade, config diff), and a runbook replacing the rebuild-only \"Bumping Talos\" instructions. Repo-side only; the k8s4 roll is a separate ops feature.",
+      "module": "talos",
+      "priority": 19,
+      "status": "implemented",
+      "acceptance": [
+        "`tools/talos/scripts/gen-config.sh` always passes `--talos-version` to `talosctl gen config`, taking the value from `TALOS_CONFIG_CONTRACT` and defaulting to `v1.13.0`; the rendered `_out/controlplane.yaml` contains no `UnattendedInstallConfig` document.",
+        "With `KUBERNETES_VERSION=1.35.2` in the environment, `just talos-config` in a fixture renders `_out/cp.yaml` and `_out/wk0.yaml` with `ghcr.io/siderolabs/kubelet:v1.35.2` and `_out/cp.yaml` with `registry.k8s.io/kube-apiserver:v1.35.2`; with the variable unset the talosctl default is used (existing `test-talos.machine-configs` still passes unchanged).",
+        "With `TALOS_INSTALLER_IMAGE` set, both rendered node configs carry exactly that value as `machine.install.image`; unset leaves the talosctl default.",
+        "`gen-config.sh` writes the endpoint/node list into `_out/talosconfig` immediately after `talosctl gen config`, before patching and validation, so a later validation failure does not leave a talosconfig without endpoints.",
+        "Root `flake.nix` `mkClusterShell` accepts optional `kubernetesVersion`, `talosConfigContract` and `talosInstallerImage` arguments (default empty) and exports `KUBERNETES_VERSION`, `TALOS_CONFIG_CONTRACT`, `TALOS_INSTALLER_IMAGE` only when non-empty; `nix flake check`-level evaluation of the existing cluster flakes is unaffected (cluster smoke passes).",
+        "The cluster shell re-exports `TALOS_VERSION` from the flake after sourcing `.env` and prints a `warn:` line when `.env` carried a different value; `build-image.sh`, `render-tfvars.sh` and `gen-config.sh` keep a `TALOS_VERSION` already present in the environment over the one in `.env`. Fixture proof: environment `TALOS_VERSION=v1.13.0` plus `.env` `TALOS_VERSION=v9.9.9` renders `infra/cluster.tfvars` with `talos-v1.13.0-` and without `v9.9.9`.",
+        "`clusters/k8s6/flake.nix` declares `talosVersion = \"v1.13.8\"`, matching the talosctl its nixpkgs pin ships and the value its `.env` used to force, so the precedence change does not alter k8s6's effective Talos version.",
+        "`tools/talos/scripts/` gains executable `cluster-health.sh`, `etcd-snapshot.sh`, `installer-image.sh`, `talos-upgrade.sh`, `k8s-upgrade.sh` and `config-diff.sh`, each with the bash shebang on line 1 and the `${TOOLS_DIR:?` preamble in the first 12 lines.",
+        "`talos-upgrade.sh` exits non-zero with a usage or validation message, before any `talosctl upgrade` call, when: arguments are missing; the node is neither `CP_IP` nor `WK0_IP`; the image has no `:vX.Y.Z` tag; the target is more than one minor above the node's running version (proved with a mocked `talosctl` reporting `v1.13.0` and a `:v1.15.0` image); or the target is older than the running version.",
+        "`k8s-upgrade.sh` rejects a version that is not `X.Y.Z` (optional leading `v`) and runs `talosctl upgrade-k8s` with `--dry-run` unless `--apply` is given.",
+        "`installer-image.sh v1.14.7` prints `factory.talos.dev/metal-installer/<contents of _out/talos-schematic-id>:v1.14.7` and fails with a clear message when the schematic id file is missing.",
+        "`tools/Justfile` has `[no-cd]` recipes `cluster-health`, `etcd-snapshot`, `talos-installer-image`, `talos-upgrade`, `k8s-upgrade-plan`, `k8s-upgrade` and `talos-config-diff`; none of them lists `infra-up`, `infra-render`, `talos-image`, `talos-config`, `talos-apply`, `talos-bootstrap`, `kubeconfig` or `cluster-up` as a dependency.",
+        "`README.md` no longer tells the operator to run `just infra-up` to bump Talos on an existing cluster; it has an in-place upgrade section naming `just talos-upgrade` and `just k8s-upgrade`, and keeps every recipe reference the other structural tests grep for.",
+        "`tools/docs/INIT-CLUSTER.md` has a `## Upgrading Talos and Kubernetes in place` section covering: flake-owned pins, upgrade order (latest patch of the current minor, then the next minor, Kubernetes last), installer image selection, the gate/snapshot/upgrade sequence, rollback limits on a single control plane, and the recipes that must not be run against a live cluster; the `TALOS_VERSION` row of the configuration table states it is pinned in the cluster flake, not `.env`.",
+        "`tools/Makefile` has a `test-talos.inplace-upgrade-tooling` target wired into `test`; `cd tools && nix develop --command make test` and `npm test` from `clusters/k8s4/` pass.",
+        "No `clusters/*/.env`, `_out/`, tfstate or tfvars file is modified; no command in this feature contacts the cluster or Proxmox."
+      ],
+      "dependsOn": [
+        "talos.machine-configs",
+        "talos.bootstrap-cluster",
+        "bootstrap.split-tools-and-clusters"
+      ],
+      "notes": "Repo-side only. Evidence gathered 2026-12-12 against live k8s4 (Talos v1.13.0, K8s v1.36.0): gen-config.sh as-is fails validation under talosctl 1.14.7 (UnattendedInstallConfig vs .machine.install, nameservers, kubelet) and leaves _out/talosconfig without endpoints; with --talos-version v1.13.0 it renders and validates. Live nodes run the vanilla metal installer (no extensions, talos.platform=metal), so installer images default to factory metal-installer, not nocloud-installer. .env TALOS_VERSION currently overrides the flake (k8s6: flake v1.13.0, effective v1.13.8). The k8s4 version bump and live roll belong to a follow-up ops feature; reconciling repo/live drift (storage layout, rotate-server-certificates, tofu state) is out of scope here.",
+      "version": 1,
+      "createdAt": "2026-12-12T14:44:16.977Z",
+      "companionFile": "talos.inplace-upgrade-tooling.md",
+      "updatedAt": "2026-12-12T14:57:50.326Z"
     }
   ]
 }

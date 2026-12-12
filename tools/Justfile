@@ -109,6 +109,41 @@ cluster-up: talos-image talos-config infra-up talos-bootstrap kubeconfig
 cluster-down: infra-down
     rm -f $KUBECONFIG _out/cp.yaml _out/wk0.yaml _out/patches/cp.yaml _out/patches/wk0.yaml
 
+# Day 2 (live cluster): read-only health gate — Talos APIs, nodes Ready, etcd status, non-running pods.
+[no-cd]
+cluster-health: env-check
+    "$TOOLS_DIR/talos/scripts/cluster-health.sh"
+
+# Day 2 (live cluster): etcd snapshot from the control plane into _out/etcd-snapshots/ (or the given path).
+[no-cd]
+etcd-snapshot path="": env-check
+    "$TOOLS_DIR/talos/scripts/etcd-snapshot.sh" {{path}}
+
+# Day 2: print the Image Factory metal installer image for this cluster's schematic (version defaults to $TALOS_VERSION).
+[no-cd]
+talos-installer-image version="":
+    @"$TOOLS_DIR/talos/scripts/installer-image.sh" {{version}}
+
+# Day 2 (live cluster): upgrade Talos in place on ONE node — guard, health gate, etcd snapshot, confirm, upgrade, verify.
+[no-cd]
+talos-upgrade node image: env-check
+    "$TOOLS_DIR/talos/scripts/talos-upgrade.sh" "{{node}}" "{{image}}"
+
+# Day 2 (live cluster): dry-run a Kubernetes upgrade (compatibility check + plan; changes nothing).
+[no-cd]
+k8s-upgrade-plan version: env-check
+    "$TOOLS_DIR/talos/scripts/k8s-upgrade.sh" "{{version}}"
+
+# Day 2 (live cluster): upgrade Kubernetes with talosctl upgrade-k8s — health gate, etcd snapshot, confirm, upgrade, verify.
+[no-cd]
+k8s-upgrade version: env-check
+    "$TOOLS_DIR/talos/scripts/k8s-upgrade.sh" "{{version}}" --apply
+
+# Day 2 (live cluster): show what applying _out/{cp,wk0}.yaml would change on the nodes (apply-config --dry-run; applies nothing, does not re-render).
+[no-cd]
+talos-config-diff: env-check
+    "$TOOLS_DIR/talos/scripts/config-diff.sh"
+
 # Scaffold a new cluster directory under clusters/<name>/.
 [no-cd]
 new-cluster name:

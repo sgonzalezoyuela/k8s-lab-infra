@@ -19,11 +19,28 @@ PATCHES_DIR="$TOOLS_DIR/talos/patches"
 
 # ---------------------------------------------------------------------------
 # 1. Source .env (so the script works when invoked outside `just`).
+#    Version pins are owned by the cluster flake: values already in the
+#    environment win over stale copies in .env.
 # ---------------------------------------------------------------------------
+pinned_talos_version="${TALOS_VERSION:-}"
+pinned_kubernetes_version="${KUBERNETES_VERSION:-}"
+pinned_config_contract="${TALOS_CONFIG_CONTRACT:-}"
+pinned_installer_image="${TALOS_INSTALLER_IMAGE:-}"
 if [ -f .env ]; then
   # shellcheck disable=SC1091
   set -a; . ./.env; set +a
 fi
+if [ -n "$pinned_talos_version" ]; then export TALOS_VERSION="$pinned_talos_version"; fi
+if [ -n "$pinned_kubernetes_version" ]; then export KUBERNETES_VERSION="$pinned_kubernetes_version"; fi
+if [ -n "$pinned_config_contract" ]; then export TALOS_CONFIG_CONTRACT="$pinned_config_contract"; fi
+if [ -n "$pinned_installer_image" ]; then export TALOS_INSTALLER_IMAGE="$pinned_installer_image"; fi
+
+# Config version contract. The patch templates under talos/patches/ are
+# written against the v1alpha1 layout (.machine.install, .machine.network,
+# .machine.kubelet). talosctl >= 1.14 generates the multi-document layout by
+# default, which those patches conflict with, so the contract is pinned.
+# Clusters upgraded in place keep the layout they were created with.
+TALOS_CONFIG_CONTRACT="${TALOS_CONFIG_CONTRACT:-v1.13.0}"
 
 # ---------------------------------------------------------------------------
 # 2. Assert required environment variables.
@@ -71,12 +88,30 @@ fi
 #    --force overwrites controlplane.yaml/worker.yaml/talosconfig but
 #    --with-secrets ensures the EXISTING PKI is reused.
 # ---------------------------------------------------------------------------
-echo "==> rendering base configs from secrets"
-talosctl gen config "${CLUSTER_NAME}" "https://${CP_IP}:6443" \
-  --output-dir _out \
-  --with-secrets _out/secrets.yaml \
+gen_args=(
+  --output-dir _out
+  --with-secrets _out/secrets.yaml
+  --talos-version "${TALOS_CONFIG_CONTRACT}"
   --force
+)
+# Optional pins. Unset = talosctl's default for its own version.
+if [ -n "${KUBERNETES_VERSION:-}" ]; then
+  gen_args+=(--kubernetes-version "${KUBERNETES_VERSION#v}")
+fi
+if [ -n "${TALOS_INSTALLER_IMAGE:-}" ]; then
+  gen_args+=(--install-image "${TALOS_INSTALLER_IMAGE}")
+fi
+
+echo "==> rendering base configs from secrets (contract ${TALOS_CONFIG_CONTRACT}, kubernetes ${KUBERNETES_VERSION:-talosctl default}, installer ${TALOS_INSTALLER_IMAGE:-talosctl default})"
+talosctl gen config "${CLUSTER_NAME}" "https://${CP_IP}:6443" "${gen_args[@]}"
 chmod 600 _out/talosconfig
+
+# Endpoints (CP only) and nodes (CP + WK0) go into talosconfig right away:
+# `gen config --force` just replaced the file, and a failure in the patch or
+# validate steps below must not leave it without endpoints.
+echo "==> patching talosconfig with endpoints/nodes"
+talosctl --talosconfig _out/talosconfig config endpoint "${CP_IP}"
+talosctl --talosconfig _out/talosconfig config node     "${CP_IP}" "${WK0_IP}"
 
 # ---------------------------------------------------------------------------
 # 6. Render per-node patches (explicit envsubst allowlist).
@@ -146,12 +181,5 @@ talosctl machineconfig patch _out/worker.yaml \
 echo "==> validating"
 talosctl validate --config _out/cp.yaml  --mode metal
 talosctl validate --config _out/wk0.yaml --mode metal
-
-# ---------------------------------------------------------------------------
-# 9. Patch talosconfig with endpoints (CP only) and nodes (CP + WK0).
-# ---------------------------------------------------------------------------
-echo "==> patching talosconfig with endpoints/nodes"
-talosctl --talosconfig _out/talosconfig config endpoint "${CP_IP}"
-talosctl --talosconfig _out/talosconfig config node     "${CP_IP}" "${WK0_IP}"
 
 echo "==> done. Outputs in _out/"

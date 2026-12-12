@@ -82,7 +82,9 @@ The cluster's `nix develop` shell exports:
 
 - `TOOLS_DIR=<repo>/tools` (every script and recipe finds its assets here)
 - `JUST_JUSTFILE=$TOOLS_DIR/Justfile` (`just` works from inside the cluster)
-- `TALOS_VERSION` (matches the talosctl in `$PATH`)
+- `TALOS_VERSION` (from the flake's `talosVersion`; matches the talosctl in
+  `$PATH`), plus `KUBERNETES_VERSION`, `TALOS_CONFIG_CONTRACT` and
+  `TALOS_INSTALLER_IMAGE` when the flake pins them
 - `KUBECONFIG`, `TALOSCONFIG` (point at this cluster's `_out/`)
 - `make` aliased to `make -f $TOOLS_DIR/Makefile` for structural tests
 
@@ -133,18 +135,48 @@ Each cluster's `nix develop` shell will use the talosctl version that its own
 `flake.nix` nixpkgs pin ships. Two clusters can therefore run different Talos
 versions in parallel without interfering.
 
-## Bumping Talos for a cluster
+## Upgrading Talos and Kubernetes
 
-1. Edit `clusters/<name>/flake.nix`:
-   - Update `inputs.nixpkgs.url` to a revision that ships the desired
-     talosctl version.
-   - Update `talosVersion` to match (the shell warns on drift).
-2. `nix flake update --flake clusters/<name>` (or `nix flake lock`).
-3. `nix develop` from inside the cluster — the shell loads with the new
-   binary.
-4. `just talos-image` rebuilds the ISO for the new Talos version.
-5. `just talos-config` regenerates the machine configs.
-6. `just snippets-cmd` and re-upload, then `just infra-up`.
+Version pins live in `clusters/<name>/flake.nix` (tracked in git), not in
+`.env`: the nixpkgs revision (which `talosctl` you get), `talosVersion`, and
+optionally `kubernetesVersion`, `talosConfigContract`, `talosInstallerImage`.
+A `TALOS_VERSION` left in `.env` is ignored with a warning.
+
+### Live cluster (in place)
+
+A running cluster is upgraded through the Talos API, one node at a time.
+Nothing is rebuilt: no ISO, no snippets, no OpenTofu.
+
+```bash
+cd clusters/<name> && nix develop
+just cluster-health                       # read-only gate
+just etcd-snapshot                        # _out/etcd-snapshots/, copy it elsewhere
+
+# Talos: control plane first, then the worker. One minor at a time, and
+# through the latest patch of the current minor first.
+just talos-upgrade "$CP_IP"  <installer-image>
+just talos-upgrade "$WK0_IP" <installer-image>
+
+# Kubernetes: only after Talos supports the target minor.
+just k8s-upgrade-plan <version>           # dry run
+just k8s-upgrade <version>
+```
+
+`<installer-image>` is `ghcr.io/siderolabs/installer:vX.Y.Z` up to Talos
+1.13 and `$(just talos-installer-image vX.Y.Z)` (Image Factory, this
+cluster's schematic) from 1.14 on. The full runbook, including rollback and
+when to bump the flake, is in `tools/docs/INIT-CLUSTER.md` under "Upgrading
+Talos and Kubernetes in place".
+
+Do not run `just infra-up`, `just talos-bootstrap`, `just kubeconfig` or
+`just cluster-up` to upgrade a live cluster: they apply OpenTofu with
+`-auto-approve` and re-render machine configs from the current templates.
+
+### Before first bootstrap
+
+For a cluster that has no VMs yet, edit the pins in
+`clusters/<name>/flake.nix`, run `nix flake update --flake clusters/<name>`,
+re-enter `nix develop`, and follow the normal `just cluster-up` flow.
 
 ## Documentation
 

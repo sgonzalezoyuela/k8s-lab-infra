@@ -223,7 +223,7 @@ Talos patches, Helm values) is rendered from it.
 | `CP_CORES` / `CP_MEMORY_MB` / `CP_DISK_SIZE_GB` | Control-plane VM sizing (default 4 / 4096 / 30) |
 | `WK_CORES` / `WK_MEMORY_MB` / `WK_DISK_SIZE_GB` | Worker VM sizing (default 8 / 8192 / 30) |
 | `WK_STORAGE_DISK_SIZE_GB` | Worker's second disk reserved for Longhorn (default 200) |
-| `TALOS_VERSION` | Image version, e.g. `v1.13.0` (the `v` prefix is required) |
+| `TALOS_VERSION` | **Not a `.env` value.** Pinned as `talosVersion` in `clusters/<name>/flake.nix` (e.g. `v1.13.0`, `v` prefix required) and exported by the cluster shell; a copy left in `.env` is ignored with a warning. See "Upgrading Talos and Kubernetes in place". |
 | `TALOS_IMAGE_PLATFORM` | Must be `nocloud`; Talos only parses Proxmox NoCloud data when booted with the NoCloud Image Factory variant |
 | `METALLB_RANGE` | Phase 2: pool of IPs MetalLB hands to LoadBalancer services. Must be a routable IPv4 CIDR that does **not** contain `CP_IP` or `WK0_IP` (`metallb-install` fails fast otherwise). |
 | `METALLB_CHART_VERSION` | Phase 2: pinned `metallb/metallb` Helm chart version (e.g. `0.15.3`). **No `v` prefix** — that's how the MetalLB chart numbers itself (different from cert-manager). The bundled default lives at `tools/cluster/metallb/chart-version.txt`; if `.env` differs, the install script warns and uses the `.env` value. |
@@ -1159,6 +1159,133 @@ The dev shell prints this reminder on entry.
 
 ---
 
+## Upgrading Talos and Kubernetes in place
+
+A running cluster is upgraded through the Talos API: `talosctl upgrade`
+swaps the OS image on a node (A/B scheme, one reboot) and
+`talosctl upgrade-k8s` moves the Kubernetes components. Nothing is rebuilt.
+The `just cluster-up` chain is a first-boot flow and is the wrong tool here
+(see "Recipes that must not be run against a live cluster" below).
+
+### Version pins
+
+Pins live in `clusters/<name>/flake.nix`, tracked in git:
+
+| Flake setting | Exported as | Meaning |
+|---|---|---|
+| `inputs.nixpkgs.url` | — | Selects the `talosctl` and `kubectl` binaries. |
+| `talosVersion` | `TALOS_VERSION` | Talos release the cluster runs; ISO name and default installer tag. |
+| `kubernetesVersion` (optional) | `KUBERNETES_VERSION` | Kubernetes version rendered into machine configs. Unset: talosctl's default. |
+| `talosConfigContract` (optional) | `TALOS_CONFIG_CONTRACT` | Machine-config layout passed as `talosctl gen config --talos-version`. Unset: `v1.13.0`. |
+| `talosInstallerImage` (optional) | `TALOS_INSTALLER_IMAGE` | `machine.install.image` rendered into machine configs. Unset: talosctl's default. |
+
+`TALOS_CONFIG_CONTRACT` stays at `v1.13.0` on purpose. The patch templates
+in `tools/talos/patches/` use the v1alpha1 layout (`.machine.install`,
+`.machine.network`, `.machine.kubelet`); talosctl 1.14 and later generate a
+multi-document layout by default, and `just talos-config` then fails
+validation. A cluster upgraded in place keeps the layout it was created
+with, so the pinned contract also matches what the nodes hold.
+
+### Order
+
+1. **Talos, one minor at a time.** Go to the latest patch of the current
+   minor first, then to the next minor. `just talos-upgrade` refuses to skip
+   a minor.
+2. **Kubernetes last.** Each Talos minor supports a window of Kubernetes
+   minors; upgrade Talos until the target Kubernetes minor is inside it.
+3. **Control plane before worker**, one node per command, with
+   `just cluster-health` green in between.
+
+Use the `talosctl` of the Talos release the cluster currently runs for
+`just talos-upgrade`. `just k8s-upgrade` needs a `talosctl` that knows the
+target Kubernetes version, so bump the flake (nixpkgs revision and
+`talosVersion`) after the last Talos hop and before the Kubernetes one.
+
+### Installer image
+
+| Target Talos | Image |
+|---|---|
+| up to 1.13 | `ghcr.io/siderolabs/installer:vX.Y.Z` |
+| 1.14 and later | `factory.talos.dev/metal-installer/<schematic-id>:vX.Y.Z` — print it with `just talos-installer-image vX.Y.Z` |
+
+`just talos-installer-image` uses the schematic id in
+`_out/talos-schematic-id` (the extensions in `tools/talos/schematic.yaml`).
+To keep a node without extensions, use the empty schematic
+`376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba` instead.
+Check what a node runs with `talosctl -n <ip> get extensions`.
+
+The platform is `metal-installer`, not `nocloud-installer`: the NoCloud ISO
+is only the first-boot medium, and the image written to disk has always been
+the metal one. Changing the platform of a running node would make Talos read
+the Proxmox cloud-init drive on every boot.
+
+### Procedure
+
+```bash
+cd clusters/<name> && nix develop
+
+just cluster-health                     # must pass
+just etcd-snapshot                      # copy the file off this machine
+
+# One hop. Repeat the pair for each Talos version on the path.
+just talos-upgrade "$CP_IP"  <installer-image>
+just talos-upgrade "$WK0_IP" <installer-image>
+
+# After the last Talos hop: bump nixpkgs + talosVersion in flake.nix,
+# `nix flake update --flake .`, leave and re-enter `nix develop`.
+just k8s-upgrade-plan <version>         # dry run, changes nothing
+just k8s-upgrade <version>
+
+# Afterwards: the *-smoke recipes only (not *-install).
+```
+
+`just talos-upgrade` does, in order: argument and version checks, the
+health gate, an etcd snapshot, a typed confirmation, `talosctl upgrade`
+(which cordons and drains the node, installs, reboots), then waits for the
+node to report the new version and for every node to be Ready. Environment
+switches: `ASSUME_YES=1`, `SKIP_HEALTH_GATE=1`,
+`TALOS_UPGRADE_ALLOW_DOWNGRADE=1`.
+
+With one control plane and one worker every reboot is an outage: the API
+(and anything routed through `CP_IP`) while the control plane restarts, all
+workloads while the worker does.
+
+### Rollback
+
+- A new image that fails to boot is rolled back by Talos on its own; the
+  node comes back on the previous version and `just talos-upgrade` reports
+  the mismatch.
+- `talosctl rollback -n <ip>` returns a node to the previous image by hand.
+  On the control plane, do not rely on it across a Talos minor that also
+  moves etcd to a new minor (e.g. 3.6 to 3.7): the newer etcd has been
+  writing the data, and starting the older etcd on it is not a supported
+  downgrade.
+- For that case the rollback is the etcd snapshot
+  (`talosctl bootstrap --recover-from=<snapshot>` on a wiped control plane)
+  or a hypervisor snapshot of the VMs taken before the hop.
+
+### After the upgrade
+
+`just talos-config-diff` shows what applying `_out/{cp,wk0}.yaml` would
+change on the nodes (`apply-config --dry-run`; it applies nothing and does
+not re-render). `talosctl upgrade-k8s` patches image versions into the live
+machine config, so set `kubernetesVersion` in the flake to the version you
+upgraded to before the next `just talos-config`, and expect an empty diff
+before applying any re-rendered config to a node.
+
+### Recipes that must not be run against a live cluster
+
+`just infra-up`, and through their dependencies `just talos-bootstrap`,
+`just kubeconfig` and `just cluster-up`, run `tofu apply -auto-approve` and
+re-render the ISO, the machine configs and `infra/cluster.tfvars`. If the
+VMs were changed outside OpenTofu (moved to another Proxmox node, ISO
+ejected, boot order or disk size edited) that apply will try to undo it.
+`just talos-config` alone rewrites `_out/` from the current templates; it
+does not touch the nodes, but review `just talos-config-diff` before
+applying its output.
+
+---
+
 ## Tear down
 
 ```bash
@@ -1226,6 +1353,12 @@ talos/
     wait-secure.sh         poll CP secure API
     bootstrap-once.sh      idempotent etcd bootstrap
     wait-nodes-ready.sh    poll until kubectl reports Ready
+    cluster-health.sh      read-only health gate (day 2)
+    etcd-snapshot.sh       etcd snapshot from the control plane
+    installer-image.sh     Image Factory installer reference
+    talos-upgrade.sh       in-place Talos upgrade, one node
+    k8s-upgrade.sh         talosctl upgrade-k8s (dry run or apply)
+    config-diff.sh         apply-config --dry-run against live nodes
 Justfile                   operator entry point
 flake.nix                  dev shell with every tool
 Makefile, package.json     patagon test entrypoint (npm test → make test)

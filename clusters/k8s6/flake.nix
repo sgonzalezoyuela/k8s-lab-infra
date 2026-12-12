@@ -25,7 +25,7 @@
     devShells.${system}.default = monorepo.lib.${system}.mkClusterShell {
       inherit pkgs;
       clusterName = "k8s6";
-      talosVersion = "v1.13.0";
+      talosVersion = "v1.13.8";
       metalLBRange = "10.5.200.0/24";
     };
   };

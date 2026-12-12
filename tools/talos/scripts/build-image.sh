@@ -26,9 +26,15 @@ required_vars=(
 )
 
 # Source .env if present so the script also works when invoked outside `just`.
+# TALOS_VERSION is pinned by the cluster flake: a value already in the
+# environment wins over a stale copy in .env.
+pinned_talos_version="${TALOS_VERSION:-}"
 if [ -f .env ]; then
   # shellcheck disable=SC1091
   set -a; . ./.env; set +a
+fi
+if [ -n "$pinned_talos_version" ]; then
+  export TALOS_VERSION="$pinned_talos_version"
 fi
 
 missing=()
